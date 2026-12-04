@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
     [Int64]$ChatGptWindow,
 
@@ -280,6 +280,7 @@ try {
         throw "Initial Z-order is not ChatGPT -> small -1 -> large -2."
     }
 
+    Remove-Item -LiteralPath $portalOutput, $portalError -ErrorAction SilentlyContinue
     $portalProcess = Start-Process `
         -FilePath $portalPath `
         -ArgumentList @('--promotion-probe-hwnd', "0x$($ChatGptWindow.ToString('X'))", '--probe-duration-ms', '1800') `
@@ -478,18 +479,13 @@ try {
     }
 }
 finally {
-    if ($portalProcess -and -not $portalProcess.HasExited) {
-        $portalProcess.CloseMainWindow() | Out-Null
-        $portalProcess.WaitForExit(2000) | Out-Null
-    }
-
-    if ($shallowProcess -and -not $shallowProcess.HasExited) {
-        $shallowProcess.CloseMainWindow() | Out-Null
-        $shallowProcess.WaitForExit(2000) | Out-Null
-    }
-
-    if ($deepProcess -and -not $deepProcess.HasExited) {
-        $deepProcess.CloseMainWindow() | Out-Null
-        $deepProcess.WaitForExit(2000) | Out-Null
+    foreach ($proc in @($portalProcess, $shallowProcess, $deepProcess)) {
+        if ($proc -and -not $proc.HasExited) {
+            $proc.CloseMainWindow() | Out-Null
+            if (-not $proc.WaitForExit(2000)) {
+                $proc.Kill()
+                $proc.WaitForExit(1000) | Out-Null
+            }
+        }
     }
 }

@@ -6,6 +6,28 @@ This project follows [Semantic Versioning](https://semver.org/). User-facing cha
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-04
+
+### Added
+- 新增设置界面顶部与首次欢迎卡片的「中 / EN」实时双语切换开关，与通用设置联动并即时刷新全部界面文本与预览标签。
+- 新增「游戏与反作弊智能避让（`GameSafetyGuard`）」：非侵入式监测 Windows D3D 全屏状态（`SHQueryUserNotificationState`）与公开进程名（零句柄打开、零内存读取），区分常驻反作弊服务（温和提醒）与活动游戏/按需反作弊（默认自动恢复窗口并安全退出，可选自动暂停或仅提醒），并在按下触发键瞬间拦截游戏窗口挖孔。
+- 全新重设计极简现代无边框设置界面（一体式可拖拽顶栏、左侧导航 + 右侧圆角卡片、自绘圆角步进器/暖金滑块/暗亮双色下拉选择器/滑动开关 + 多层桌面实时预览画布 + 炭墨/纸白深浅双主题），并新增首次启动欢迎引导卡（`WelcomeOnboardingForm`）、托盘「立即恢复所有窗口」按钮、「打开开机启动文件夹」入口与一键发行打包脚本 `scripts/build-release.ps1`（生成压缩单文件 EXE + 便携 ZIP + `SHA256SUMS.txt`）。
+- 新增「更新与反馈」板块：支持手动及可选启动时检查更新（严格只读访问官方 GitHub Releases API、零遥测、不静默下载执行）、新版本弹窗提醒与忽略版本、一键预填脱敏环境诊断信息的问题反馈与复制诊断功能。
+- 新增自定义触发快捷键（支持键盘功能键、鼠标侧键 X1/X2 及按键捕获）、按住/单击开关双触发模式，以及透视会话内 `Ctrl + (+ / -)` 实时调尺寸。
+- 新增托盘实时渲染后端状态显示、二次启动直接唤出设置窗口。
+- 新增会话崩溃恢复账本（`SessionRecoveryLedger`）与托盘模式紧急恢复钩子（`ProcessExit`、`UnhandledException`、`SessionEnding`），意外强杀后下次启动可自动恢复残留窗口状态。
+- 新增自动 Release 构建工作流（`.github/workflows/release.yml`）、多尺寸原生程序图标（`pierceview.ico`）与单文件压缩打包（发布 EXE 体积从 180.2 MB 降至 74.8 MB）。
+
+### Changed
+- **GPU 渲染管线全面提速降显存**：SwapChain 改为紧凑的透视框尺寸（`FrameWidth × FrameHeight`）并通过 DirectComposition Visual Offset 定位（显存与填充率降低 95%+，支持多屏热插拔）；HLSL 改为框外剔除 + 由浅入深 Early-Out + `smoothstep` 平滑羽化；Win11 上自动关闭 WGC 黄色捕获边框，并支持会话中后台窗口缩放 `Recreate`。
+- **热更新与省电**：保存设置直接原地热更新 GPU/Region 参数，不再销毁重建 D3D11/DirectComposition；`DwmPortalOverlay` 改为按需懒加载并使用 `UpdateLayeredWindowIndirect` 脏矩形提交；空闲超过 5 秒后自动降频轮询省电。
+- **官网介绍页全面升级**：互动舞台升级为多窗口（`-1`~`-3`）遮挡重建与点击深层提升演示；修复 `≤900px` 移动端丢失标题与下载按钮及触屏手势 Bug；压缩 Logo（722 KB → 3.3 KB）并补全 OG 封面卡片、SEO、首次访问统计修复与无障碍支持。
+
+### Fixed
+- 修复 GPU 设备丢失（`DXGI_ERROR_DEVICE_REMOVED/RESET/HUNG`）被吞掉导致永久冻帧的问题，改为立即回退 CPU 并在后续会话自动重建 GPU 自愈。
+- 修复 `GpuPortalOverlay` 构造失败资源泄漏、`DwmPortalOverlay` 遗漏 `_foregroundGuard.Dispose()`、左手鼠标主键识别、`GetAsyncKeyState` 历史低位误判、Shell 窗口被误选为后台来源、`ForegroundZOrderGuard` 2ms 复查睡眠精度及无响应窗口 `AttachThreadInput` 阻塞风险。
+- 修复 `dynamic-source-reconciliation-probe.ps1` 在 1080p 屏幕硬编码宽度 `2000` 失败、探针复跑残留旧日志及 `finally` 未强杀孤儿进程的问题；增强 `security-static-audit.ps1` 为递归扫描与端点白名单审计。
+
 ## [2.3.0] - 2026-08-14
 
 ### GPU Edition / GPU 版本

@@ -196,6 +196,7 @@ internal sealed class DwmPortalOverlay : IDisposable
 			if (disposing)
 			{
 				_zOrderGuardTimer.Dispose();
+				_foregroundGuard.Dispose();
 				_ownerGuard.Dispose();
 			}
 
@@ -870,18 +871,14 @@ internal sealed class DwmPortalOverlay : IDisposable
 				AlphaFormat = NativeMethods.AcSrcAlpha
 			};
 
-			if (!NativeMethods.UpdateLayeredWindow(
-				    Handle,
-				    _screenDc,
-				    ref dst,
-				    ref size,
-				    _memoryDc,
-				    ref src,
-				    0,
-				    ref blend,
-				    NativeMethods.UlwAlpha))
+			if (!TryCommitLayeredSurface(
+				    dst,
+				    size,
+				    src,
+				    blend,
+				    _shown ? ComputeLocalDirtyRect(_lastPortalBounds, portalBounds) : null,
+				    out error))
 			{
-				error = "UpdateLayeredWindow 失败：" + new Win32Exception(Marshal.GetLastWin32Error()).Message;
 				return false;
 			}
 
@@ -911,6 +908,89 @@ internal sealed class DwmPortalOverlay : IDisposable
 					NativeMethods.SwpNoOwnerZOrder |
 					NativeMethods.SwpShowWindow);
 				_shown = true;
+			}
+
+			error = null;
+			return true;
+		}
+
+		private NativeMethods.Rect? ComputeLocalDirtyRect(
+			Rectangle? previousBounds,
+			Rectangle currentBounds)
+		{
+			var union = previousBounds is { } oldBounds
+				? Rectangle.Union(oldBounds, currentBounds)
+				: currentBounds;
+			var clipped = Rectangle.Intersect(union, _virtualBounds);
+			if (clipped.Width <= 0 || clipped.Height <= 0)
+			{
+				return null;
+			}
+
+			var left = clipped.Left - _virtualBounds.Left;
+			var top = clipped.Top - _virtualBounds.Top;
+			return new NativeMethods.Rect(left, top, left + clipped.Width, top + clipped.Height);
+		}
+
+		private bool TryCommitLayeredSurface(
+			NativeMethods.Point dst,
+			NativeMethods.Size size,
+			NativeMethods.Point src,
+			NativeMethods.BlendFunction blend,
+			NativeMethods.Rect? dirtyRect,
+			out string? error)
+		{
+			if (dirtyRect is { } dirty)
+			{
+				var dstHandle = GCHandle.Alloc(dst, GCHandleType.Pinned);
+				var sizeHandle = GCHandle.Alloc(size, GCHandleType.Pinned);
+				var srcHandle = GCHandle.Alloc(src, GCHandleType.Pinned);
+				var blendHandle = GCHandle.Alloc(blend, GCHandleType.Pinned);
+				var dirtyHandle = GCHandle.Alloc(dirty, GCHandleType.Pinned);
+				try
+				{
+					var info = new NativeMethods.UpdateLayeredWindowInfo
+					{
+						Size = (uint)Marshal.SizeOf<NativeMethods.UpdateLayeredWindowInfo>(),
+						HdcDst = _screenDc,
+						PptDst = dstHandle.AddrOfPinnedObject(),
+						Psize = sizeHandle.AddrOfPinnedObject(),
+						HdcSrc = _memoryDc,
+						PptSrc = srcHandle.AddrOfPinnedObject(),
+						CrKey = 0,
+						Pblend = blendHandle.AddrOfPinnedObject(),
+						Flags = NativeMethods.UlwAlpha,
+						PrcDirty = dirtyHandle.AddrOfPinnedObject()
+					};
+					if (NativeMethods.UpdateLayeredWindowIndirect(Handle, ref info))
+					{
+						error = null;
+						return true;
+					}
+				}
+				finally
+				{
+					dirtyHandle.Free();
+					blendHandle.Free();
+					srcHandle.Free();
+					sizeHandle.Free();
+					dstHandle.Free();
+				}
+			}
+
+			if (!NativeMethods.UpdateLayeredWindow(
+				    Handle,
+				    _screenDc,
+				    ref dst,
+				    ref size,
+				    _memoryDc,
+				    ref src,
+				    0,
+				    ref blend,
+				    NativeMethods.UlwAlpha))
+			{
+				error = "UpdateLayeredWindow 失败：" + new Win32Exception(Marshal.GetLastWin32Error()).Message;
+				return false;
 			}
 
 			error = null;

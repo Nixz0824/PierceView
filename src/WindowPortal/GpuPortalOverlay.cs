@@ -1,11 +1,14 @@
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
-using System.Diagnostics;
+using Microsoft.Win32;
 using Vortice.Direct3D;
 using Vortice.Direct3D11;
 using Vortice.DirectComposition;
 using Vortice.DXGI;
 using Vortice.Mathematics;
+using Windows.Foundation.Metadata;
+using Windows.Graphics;
 using Windows.Graphics.Capture;
 using Windows.Graphics.DirectX;
 using Windows.Graphics.DirectX.Direct3D11;
@@ -14,9 +17,9 @@ namespace WindowPortal;
 
 /// <summary>
 /// GPU portal compositor with one to four HWND WGC sources:
-/// WGC -> persistent D3D11 textures -> Z-order occlusion/shape/feather pixel
-/// shader -> one DirectComposition swap chain. Capture and cursor cropping are
-/// decoupled so static source frames can move without another CPU grab.
+/// WGC -> persistent D3D11 textures -> front-to-back early-out occlusion &amp;
+/// smoothstep feather pixel shader -> compact portal-sized DirectComposition
+/// swap chain positioned via visual offset (zero HWND relocation).
 /// </summary>
 internal sealed class GpuPortalOverlay : IDisposable
 {
@@ -24,12 +27,15 @@ internal sealed class GpuPortalOverlay : IDisposable
     private const int OrderSwitchMaximumHoldMilliseconds = 8;
     private const int SourceReconciliationMilliseconds = 75;
     private const int TransientInvalidSourceProbeThreshold = 3;
+    private const int DxgiErrorDeviceRemoved = unchecked((int)0x887A0005);
+    private const int DxgiErrorDeviceHung = unchecked((int)0x887A0006);
+    private const int DxgiErrorDeviceReset = unchecked((int)0x887A0007);
 
     private const string ShaderSource = """
         cbuffer PortalParameters : register(b0)
         {
-            float4 SourceData; // origin x/y, texture width/height
-            float4 OutputData; // canvas width/height, shape (0 circle), feather
+            float4 SourceData; // offset x/y relative to portal top-left, texture width/height
+            float4 OutputData; // surface width/height, shape (0 circle), feather
             float4 ShapeData;  // corner radius, circle radius, source count, unused
             float4 PortalData; // portal width/height, local center x/y
             float4 SourceData1;
@@ -61,63 +67,27 @@ internal sealed class GpuPortalOverlay : IDisposable
             return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - radius;
         }
 
+        float4 SampleOpaqueLayer(Texture2D<float4> tex, float4 data, float2 pixel, out bool hit)
+        {
+            float2 sourcePixel = data.xy + pixel;
+            if (sourcePixel.x >= 0.0 && sourcePixel.y >= 0.0 &&
+                sourcePixel.x < data.z && sourcePixel.y < data.w)
+            {
+                float2 uv = (sourcePixel + 0.5) / data.zw;
+                float4 sampled = tex.SampleLevel(PointSampler, uv, 0.0);
+                sampled.rgb = sampled.a > 0.001 ? sampled.rgb / sampled.a : 0.0;
+                sampled.a = 1.0;
+                hit = true;
+                return sampled;
+            }
+
+            hit = false;
+            return 0.0;
+        }
+
         float4 PSMain(float4 position : SV_POSITION) : SV_TARGET
         {
             float2 pixel = position.xy - 0.5;
-            float4 color = 0.0;
-            float2 sourcePixel;
-            float4 sampled;
-            if (ShapeData.z >= 4.0)
-            {
-                sourcePixel = SourceData3.xy + pixel;
-                if (sourcePixel.x >= 0.0 && sourcePixel.y >= 0.0 &&
-                    sourcePixel.x < SourceData3.z && sourcePixel.y < SourceData3.w)
-                {
-                    float2 uv = (sourcePixel + 0.5) / SourceData3.zw;
-                    color = SourceTexture3.SampleLevel(PointSampler, uv, 0.0);
-                    color.rgb = color.a > 0.001 ? color.rgb / color.a : 0.0;
-                    color.a = 1.0;
-                }
-            }
-            if (ShapeData.z >= 3.0)
-            {
-                sourcePixel = SourceData2.xy + pixel;
-                if (sourcePixel.x >= 0.0 && sourcePixel.y >= 0.0 &&
-                    sourcePixel.x < SourceData2.z && sourcePixel.y < SourceData2.w)
-                {
-                    float2 uv = (sourcePixel + 0.5) / SourceData2.zw;
-                    sampled = SourceTexture2.SampleLevel(PointSampler, uv, 0.0);
-                    sampled.rgb = sampled.a > 0.001 ? sampled.rgb / sampled.a : 0.0;
-                    sampled.a = 1.0;
-                    color = sampled;
-                }
-            }
-            if (ShapeData.z >= 2.0)
-            {
-                sourcePixel = SourceData1.xy + pixel;
-                if (sourcePixel.x >= 0.0 && sourcePixel.y >= 0.0 &&
-                    sourcePixel.x < SourceData1.z && sourcePixel.y < SourceData1.w)
-                {
-                    float2 uv = (sourcePixel + 0.5) / SourceData1.zw;
-                    sampled = SourceTexture1.SampleLevel(PointSampler, uv, 0.0);
-                    sampled.rgb = sampled.a > 0.001 ? sampled.rgb / sampled.a : 0.0;
-                    sampled.a = 1.0;
-                    color = sampled;
-                }
-            }
-            if (ShapeData.z >= 1.0)
-            {
-                sourcePixel = SourceData.xy + pixel;
-                if (sourcePixel.x >= 0.0 && sourcePixel.y >= 0.0 &&
-                    sourcePixel.x < SourceData.z && sourcePixel.y < SourceData.w)
-                {
-                    float2 uv = (sourcePixel + 0.5) / SourceData.zw;
-                    sampled = SourceTexture0.SampleLevel(PointSampler, uv, 0.0);
-                    sampled.rgb = sampled.a > 0.001 ? sampled.rgb / sampled.a : 0.0;
-                    sampled.a = 1.0;
-                    color = sampled;
-                }
-            }
             float signedDistance;
             if (OutputData.z < 0.5)
             {
@@ -132,9 +102,40 @@ internal sealed class GpuPortalOverlay : IDisposable
                     ShapeData.x);
             }
 
+            if (signedDistance > 0.0)
+            {
+                return 0.0;
+            }
+
+            // Front-to-back early-out: shallower windows occlude deeper layers,
+            // saving up to 75% texture sampling bandwidth on opaque overlaps.
+            float4 color = 0.0;
+            bool hit = false;
+            if (ShapeData.z >= 1.0)
+            {
+                color = SampleOpaqueLayer(SourceTexture0, SourceData, pixel, hit);
+            }
+            if (!hit && ShapeData.z >= 2.0)
+            {
+                color = SampleOpaqueLayer(SourceTexture1, SourceData1, pixel, hit);
+            }
+            if (!hit && ShapeData.z >= 3.0)
+            {
+                color = SampleOpaqueLayer(SourceTexture2, SourceData2, pixel, hit);
+            }
+            if (!hit && ShapeData.z >= 4.0)
+            {
+                color = SampleOpaqueLayer(SourceTexture3, SourceData3, pixel, hit);
+            }
+
+            if (!hit)
+            {
+                return 0.0;
+            }
+
             float alpha = OutputData.w <= 0.0
-                ? (signedDistance <= 0.0 ? 1.0 : 0.0)
-                : saturate(-signedDistance / OutputData.w);
+                ? 1.0
+                : smoothstep(0.0, 1.0, saturate(-signedDistance / OutputData.w));
             color.rgb *= alpha;
             color.a *= alpha;
             return color;
@@ -144,17 +145,22 @@ internal sealed class GpuPortalOverlay : IDisposable
     private static readonly Guid Direct3DDxgiInterfaceAccessId =
         new("A9B3D012-3DF2-4EE3-B8D1-8695F457D3C1");
 
+    private static readonly bool SupportsBorderRequiredControl =
+        ApiInformation.IsPropertyPresent(
+            "Windows.Graphics.Capture.GraphicsCaptureSession",
+            "IsBorderRequired");
+
     private readonly object gpuLock = new();
-    private readonly PortalGeometry geometry;
-    private readonly NativeMethods.Rect canvasBounds;
-    private readonly int canvasWidth;
-    private readonly int canvasHeight;
+    private PortalGeometry geometry;
+    private NativeMethods.Rect canvasBounds;
+    private int swapChainWidth;
+    private int swapChainHeight;
     private readonly GpuDeviceResources resources;
     private readonly PortalGpuForm form;
     private readonly nint displayWindow;
     private readonly IDXGISwapChain1 swapChain;
-    private readonly ID3D11Texture2D backBuffer;
-    private readonly ID3D11RenderTargetView renderTarget;
+    private ID3D11Texture2D backBuffer;
+    private ID3D11RenderTargetView renderTarget;
     private readonly ID3D11VertexShader vertexShader;
     private readonly ID3D11PixelShader pixelShader;
     private readonly ID3D11SamplerState sampler;
@@ -169,8 +175,14 @@ internal sealed class GpuPortalOverlay : IDisposable
     private readonly List<CaptureSource> captureSources = [];
     private readonly Dictionary<Direct3D11CaptureFramePool, CaptureSource>
         captureSourceByPool = [];
+    private readonly NativeMethods.Rect[] reusableSourceBounds =
+        new NativeMethods.Rect[MultilayerWindowResolver.MaximumLayerCount];
+    private readonly NativeMethods.Rect[] lastPresentedSourceBounds =
+        new NativeMethods.Rect[MultilayerWindowResolver.MaximumLayerCount];
+    private readonly Vector4[] reusableSourceData =
+        new Vector4[MultilayerWindowResolver.MaximumLayerCount];
+    private int lastPresentedSourceCount;
     private NativeMethods.Point? lastPresentedCenter;
-    private NativeMethods.Rect[]? lastPresentedSourceBounds;
     private long latestCaptureSerial;
     private long presentedCaptureSerial;
     private long presentedFrames;
@@ -187,6 +199,8 @@ internal sealed class GpuPortalOverlay : IDisposable
     private nint protectedWindow;
     private volatile bool active;
     private volatile bool windowShown;
+    private volatile bool displayBoundsDirty;
+    private volatile bool deviceLost;
     private bool disposed;
     private int displayZOrderRecoveryCount;
     private int recoverableCaptureFailureCount;
@@ -197,14 +211,9 @@ internal sealed class GpuPortalOverlay : IDisposable
     {
         this.geometry = geometry;
         canvasBounds = CreateVirtualCanvasBounds(SystemInformation.VirtualScreen);
-        canvasWidth = canvasBounds.Width;
-        canvasHeight = canvasBounds.Height;
-        if (canvasWidth > MaximumCanvasDimension ||
-            canvasHeight > MaximumCanvasDimension)
-        {
-            throw new PlatformNotSupportedException(
-                $"Windows 虚拟屏幕 {canvasWidth}x{canvasHeight} 超出 GPU 画布上限 {MaximumCanvasDimension}。" );
-        }
+        swapChainWidth = Math.Clamp(geometry.FrameWidth, 1, MaximumCanvasDimension);
+        swapChainHeight = Math.Clamp(geometry.FrameHeight, 1, MaximumCanvasDimension);
+
         _ = Application.OleRequired();
         if (!GraphicsCaptureSession.IsSupported())
         {
@@ -212,102 +221,153 @@ internal sealed class GpuPortalOverlay : IDisposable
                 "Windows.Graphics.Capture 在当前系统不可用。");
         }
 
-        resources = GpuDeviceResources.Create();
-        foregroundHeartbeat = new System.Threading.Timer(
-            _ =>
-            {
-                try
+        GpuDeviceResources? createdResources = null;
+        System.Threading.Timer? createdHeartbeat = null;
+        PortalGpuForm? createdForm = null;
+        IDXGISwapChain1? createdSwapChain = null;
+        ID3D11Texture2D? createdBackBuffer = null;
+        ID3D11RenderTargetView? createdRenderTarget = null;
+        ID3D11VertexShader? createdVertexShader = null;
+        ID3D11PixelShader? createdPixelShader = null;
+        ID3D11SamplerState? createdSampler = null;
+        ID3D11Buffer? createdParameterBuffer = null;
+        IDCompositionTarget? createdCompositionTarget = null;
+        IDCompositionVisual? createdCompositionVisual = null;
+        IDCompositionRectangleClip? createdCompositionClip = null;
+
+        try
+        {
+            createdResources = GpuDeviceResources.Create();
+            createdHeartbeat = new System.Threading.Timer(
+                _ =>
                 {
-                    if (active)
+                    try
                     {
-                        foregroundGuard.EnsurePreserved();
-                        EnsureDisplayAboveProtected();
+                        if (active)
+                        {
+                            foregroundGuard.EnsurePreserved();
+                            EnsureDisplayAboveProtected();
+                        }
                     }
-                }
-                catch
-                {
-                    // Foreground recovery must never terminate the timer thread.
-                }
-            },
-            null,
-            Timeout.Infinite,
-            Timeout.Infinite);
-        form = new PortalGpuForm(canvasWidth, canvasHeight);
-        displayWindow = form.Handle;
+                    catch
+                    {
+                        // Foreground recovery must never terminate the timer thread.
+                    }
+                },
+                null,
+                Timeout.Infinite,
+                Timeout.Infinite);
+            createdForm = new PortalGpuForm(canvasBounds.Width, canvasBounds.Height);
+            var handle = createdForm.Handle;
 
-        using var adapter = resources.DxgiDevice.GetAdapter();
-        using var factory = adapter.GetParent<IDXGIFactory2>();
-        var swapChainDescription = new SwapChainDescription1
-        {
-            Width = checked((uint)canvasWidth),
-            Height = checked((uint)canvasHeight),
-            Format = Format.B8G8R8A8_UNorm,
-            Stereo = false,
-            SampleDescription = new SampleDescription(1, 0),
-            BufferUsage = Usage.RenderTargetOutput,
-            BufferCount = 2,
-            Scaling = Scaling.Stretch,
-            SwapEffect = SwapEffect.FlipDiscard,
-            AlphaMode = AlphaMode.Premultiplied,
-            Flags = SwapChainFlags.FrameLatencyWaitableObject,
-        };
-        swapChain = factory.CreateSwapChainForComposition(
-            resources.Device,
-            swapChainDescription,
-            null!);
-        using (var swapChain2 = swapChain.QueryInterfaceOrNull<IDXGISwapChain2>())
-        {
-            if (swapChain2 is not null)
+            using var adapter = createdResources.DxgiDevice.GetAdapter();
+            using var factory = adapter.GetParent<IDXGIFactory2>();
+            var swapChainDescription = new SwapChainDescription1
             {
-                swapChain2.MaximumFrameLatency = 1;
-            }
+                Width = checked((uint)swapChainWidth),
+                Height = checked((uint)swapChainHeight),
+                Format = Format.B8G8R8A8_UNorm,
+                Stereo = false,
+                SampleDescription = new SampleDescription(1, 0),
+                BufferUsage = Usage.RenderTargetOutput,
+                BufferCount = 2,
+                Scaling = Scaling.Stretch,
+                SwapEffect = SwapEffect.FlipDiscard,
+                AlphaMode = AlphaMode.Premultiplied,
+                Flags = SwapChainFlags.None,
+            };
+            createdSwapChain = factory.CreateSwapChainForComposition(
+                createdResources.Device,
+                swapChainDescription,
+                null!);
+
+            createdBackBuffer = createdSwapChain.GetBuffer<ID3D11Texture2D>(0);
+            createdRenderTarget = createdResources.Device.CreateRenderTargetView(
+                createdBackBuffer,
+                null);
+            var vertexBytecode = GpuShaderCompiler.Compile(
+                ShaderSource,
+                "VSMain",
+                "vs_5_0");
+            var pixelBytecode = GpuShaderCompiler.Compile(
+                ShaderSource,
+                "PSMain",
+                "ps_5_0");
+            createdVertexShader = createdResources.Device.CreateVertexShader(
+                vertexBytecode,
+                null!);
+            createdPixelShader = createdResources.Device.CreatePixelShader(
+                pixelBytecode,
+                null!);
+            createdSampler = createdResources.Device.CreateSamplerState(
+                SamplerDescription.PointClamp);
+            var bufferDescription = new BufferDescription(
+                checked((uint)Marshal.SizeOf<PortalShaderParameters>()),
+                BindFlags.ConstantBuffer,
+                ResourceUsage.Default,
+                CpuAccessFlags.None,
+                ResourceOptionFlags.None,
+                0);
+            createdParameterBuffer = createdResources.Device.CreateBuffer(
+                in bufferDescription,
+                nint.Zero);
+
+            createdResources.CompositionDevice.CreateTargetForHwnd(
+                    handle,
+                    true,
+                    out createdCompositionTarget)
+                .CheckError();
+            createdCompositionVisual = createdResources.CompositionDevice.CreateVisual();
+            createdCompositionVisual.SetContent(createdSwapChain).CheckError();
+            createdCompositionClip = createdResources.CompositionDevice.CreateRectangleClip();
+            createdCompositionClip.SetLeft(0f).CheckError();
+            createdCompositionClip.SetTop(0f).CheckError();
+            createdCompositionClip.SetRight(swapChainWidth).CheckError();
+            createdCompositionClip.SetBottom(swapChainHeight).CheckError();
+            createdCompositionVisual.SetClip(createdCompositionClip).CheckError();
+            createdCompositionTarget.SetRoot(createdCompositionVisual).CheckError();
+            createdResources.CompositionDevice.Commit().CheckError();
+
+            resources = createdResources;
+            foregroundHeartbeat = createdHeartbeat;
+            form = createdForm;
+            displayWindow = handle;
+            swapChain = createdSwapChain;
+            backBuffer = createdBackBuffer;
+            renderTarget = createdRenderTarget;
+            vertexShader = createdVertexShader;
+            pixelShader = createdPixelShader;
+            sampler = createdSampler;
+            parameterBuffer = createdParameterBuffer;
+            compositionTarget = createdCompositionTarget;
+            compositionVisual = createdCompositionVisual;
+            compositionClip = createdCompositionClip;
+            SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         }
-
-        // Flip-model D3D11 swap chains expose the current renderable surface as
-        // buffer 0. Present unbinds it, so every update explicitly rebinds this
-        // RTV before drawing the next frame.
-        backBuffer = swapChain.GetBuffer<ID3D11Texture2D>(0);
-        renderTarget = resources.Device.CreateRenderTargetView(backBuffer, null);
-        var vertexBytecode = GpuShaderCompiler.Compile(
-            ShaderSource,
-            "VSMain",
-            "vs_5_0");
-        var pixelBytecode = GpuShaderCompiler.Compile(
-            ShaderSource,
-            "PSMain",
-            "ps_5_0");
-        vertexShader = resources.Device.CreateVertexShader(vertexBytecode, null!);
-        pixelShader = resources.Device.CreatePixelShader(pixelBytecode, null!);
-        sampler = resources.Device.CreateSamplerState(SamplerDescription.PointClamp);
-        var bufferDescription = new BufferDescription(
-            checked((uint)Marshal.SizeOf<PortalShaderParameters>()),
-            BindFlags.ConstantBuffer,
-            ResourceUsage.Default,
-            CpuAccessFlags.None,
-            ResourceOptionFlags.None,
-            0);
-        parameterBuffer = resources.Device.CreateBuffer(
-            in bufferDescription,
-            nint.Zero);
-
-        resources.CompositionDevice.CreateTargetForHwnd(
-                form.Handle,
-                true,
-                out compositionTarget)
-            .CheckError();
-        compositionVisual = resources.CompositionDevice.CreateVisual();
-        compositionVisual.SetContent(swapChain).CheckError();
-        compositionClip = resources.CompositionDevice.CreateRectangleClip();
-        compositionClip.SetLeft(0f).CheckError();
-        compositionClip.SetTop(0f).CheckError();
-        compositionClip.SetRight(0f).CheckError();
-        compositionClip.SetBottom(0f).CheckError();
-        compositionVisual.SetClip(compositionClip).CheckError();
-        compositionTarget.SetRoot(compositionVisual).CheckError();
-        resources.CompositionDevice.Commit().CheckError();
+        catch
+        {
+            createdCompositionClip?.Dispose();
+            createdCompositionVisual?.Dispose();
+            createdCompositionTarget?.Dispose();
+            createdParameterBuffer?.Dispose();
+            createdSampler?.Dispose();
+            createdPixelShader?.Dispose();
+            createdVertexShader?.Dispose();
+            createdRenderTarget?.Dispose();
+            createdBackBuffer?.Dispose();
+            createdSwapChain?.Dispose();
+            createdForm?.Dispose();
+            createdHeartbeat?.Dispose();
+            createdResources?.Dispose();
+            foregroundGuard.Dispose();
+            ownerGuard.Dispose();
+            throw;
+        }
     }
 
     internal bool IsVisible => active;
+
+    internal bool IsDeviceLost => deviceLost;
 
     internal nint SourceWindow { get; private set; }
 
@@ -337,6 +397,21 @@ internal sealed class GpuPortalOverlay : IDisposable
 
     internal bool IsPhysicalSourceOrderSynchronized =>
         foregroundGuard.IsSelectedSourceFrontmost;
+
+    internal static bool IsDeviceLostException(Exception exception)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (current.HResult is DxgiErrorDeviceRemoved or
+                DxgiErrorDeviceHung or
+                DxgiErrorDeviceReset)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     internal static bool ShouldHoldCompositionOrderSwitch(
         long presentedOrderSerial,
@@ -391,7 +466,6 @@ internal sealed class GpuPortalOverlay : IDisposable
     internal int SourceReconciliationRetryCount =>
         Volatile.Read(ref sourceReconciliationRetryCount);
 
-
     internal IReadOnlyList<nint> SourceWindows
     {
         get
@@ -406,6 +480,37 @@ internal sealed class GpuPortalOverlay : IDisposable
     internal NativeMethods.Rect DisplayBounds => canvasBounds;
 
     internal bool HasInputPassThrough => form.HasInputPassThrough;
+
+    internal void UpdateGeometry(PortalGeometry nextGeometry)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        lock (gpuLock)
+        {
+            var nextWidth = Math.Clamp(nextGeometry.FrameWidth, 1, MaximumCanvasDimension);
+            var nextHeight = Math.Clamp(nextGeometry.FrameHeight, 1, MaximumCanvasDimension);
+            geometry = nextGeometry;
+            if (nextWidth != swapChainWidth || nextHeight != swapChainHeight)
+            {
+                resources.Context.UnsetRenderTargets();
+                renderTarget.Dispose();
+                backBuffer.Dispose();
+                swapChain.ResizeBuffers(
+                    2,
+                    checked((uint)nextWidth),
+                    checked((uint)nextHeight),
+                    Format.B8G8R8A8_UNorm,
+                    SwapChainFlags.None).CheckError();
+                backBuffer = swapChain.GetBuffer<ID3D11Texture2D>(0);
+                renderTarget = resources.Device.CreateRenderTargetView(backBuffer, null);
+                swapChainWidth = nextWidth;
+                swapChainHeight = nextHeight;
+                compositionClip.SetRight(swapChainWidth).CheckError();
+                compositionClip.SetBottom(swapChainHeight).CheckError();
+            }
+
+            lastPresentedCenter = null;
+        }
+    }
 
     internal bool IsSkippedBySystemHitTestAt(
         NativeMethods.Point screenPoint)
@@ -449,7 +554,16 @@ internal sealed class GpuPortalOverlay : IDisposable
         out string? error)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        if (deviceLost || resources.Device.DeviceRemovedReason.Failure)
+        {
+            deviceLost = true;
+            error = "GPU 设备已重置或丢失，正在重新初始化。";
+            return false;
+        }
+
         Hide();
+        RefreshCanvasBoundsIfNeeded();
+
         if (sources.Count == 0 ||
             sources.Count > MultilayerWindowResolver.MaximumLayerCount ||
             sources.Any(source =>
@@ -493,7 +607,7 @@ internal sealed class GpuPortalOverlay : IDisposable
             this.protectedWindow = protectedWindow;
             active = true;
             lastPresentedCenter = null;
-            lastPresentedSourceBounds = null;
+            lastPresentedSourceCount = 0;
             latestCaptureSerial = 0;
             presentedCaptureSerial = 0;
             presentedFrames = 0;
@@ -517,12 +631,18 @@ internal sealed class GpuPortalOverlay : IDisposable
             {
                 source.Session.StartCapture();
             }
+
             _ = foregroundHeartbeat.Change(16, 16);
             error = null;
             return true;
         }
         catch (Exception exception)
         {
+            if (IsDeviceLostException(exception))
+            {
+                deviceLost = true;
+            }
+
             Hide();
             error = $"GPU 视觉捕获启动失败：{exception.Message}";
             return false;
@@ -540,12 +660,16 @@ internal sealed class GpuPortalOverlay : IDisposable
         }
         catch (Exception exception)
         {
+            if (IsDeviceLostException(exception) ||
+                resources.Device.DeviceRemovedReason.Failure)
+            {
+                deviceLost = true;
+                error = $"GPU 设备已重置（0x{exception.HResult:X8}），已触发回退。";
+                return false;
+            }
+
             if (active && windowShown && lastPresentedCenter is not null)
             {
-                // The already-presented flip-model surface remains owned by
-                // DirectComposition. Keep it visible across an isolated D3D,
-                // WGC, or Win32 update exception and let the next loop retry.
-                _ = exception;
                 Interlocked.Increment(ref recoverableUpdateFailureCount);
                 error = null;
                 return true;
@@ -560,9 +684,6 @@ internal sealed class GpuPortalOverlay : IDisposable
         NativeMethods.Point screenCenter,
         out string? error)
     {
-        // WGC capture startup and the hidden DirectComposition HWND both originate
-        // on this STA thread. Pump its queue without introducing a second visual
-        // thread so FreeThreaded frame callbacks can begin immediately.
         Application.DoEvents();
         if (!active || SourceWindow == nint.Zero)
         {
@@ -580,14 +701,14 @@ internal sealed class GpuPortalOverlay : IDisposable
         EnsureDisplayAboveProtected();
         lock (gpuLock)
         {
-            if (captureSources.Count == 0)
+            var count = captureSources.Count;
+            if (count == 0)
             {
                 error = "GPU 多层来源已停止。";
                 return false;
             }
 
-            var sourceBounds = new NativeMethods.Rect[captureSources.Count];
-            for (var index = 0; index < captureSources.Count; index++)
+            for (var index = 0; index < count; index++)
             {
                 var source = captureSources[index];
                 if (source.Texture is null || source.TextureView is null)
@@ -598,29 +719,28 @@ internal sealed class GpuPortalOverlay : IDisposable
 
                 if (!MultilayerWindowResolver.TryGetWindowBounds(
                         source.Window,
-                        out sourceBounds[index]))
+                        out reusableSourceBounds[index]))
                 {
-                    // A source can disappear between reconciliation passes.
-                    // Keep the last complete swap-chain frame until the next
-                    // pass removes it and backfills a deeper eligible window.
                     error = null;
                     return true;
                 }
             }
 
-            if (captureSources.Any(source => source.Texture is null))
-            {
-                error = null;
-                return true;
-            }
-
             var captureSerial = Interlocked.Read(ref latestCaptureSerial);
             var orderSerial = compositionOrderSerial;
-            var currentPromotedSourceFrameSerial = pendingOrderSourceWindow == nint.Zero
-                ? pendingOrderSourceFrameSerial + 1
-                : captureSources
-                    .First(source => source.Window == pendingOrderSourceWindow)
-                    .FrameSerial;
+            var currentPromotedSourceFrameSerial = pendingOrderSourceFrameSerial + 1;
+            if (pendingOrderSourceWindow != nint.Zero)
+            {
+                for (var index = 0; index < count; index++)
+                {
+                    if (captureSources[index].Window == pendingOrderSourceWindow)
+                    {
+                        currentPromotedSourceFrameSerial = captureSources[index].FrameSerial;
+                        break;
+                    }
+                }
+            }
+
             if (ShouldHoldCompositionOrderSwitch(
                     presentedCompositionOrderSerial,
                     orderSerial,
@@ -632,9 +752,6 @@ internal sealed class GpuPortalOverlay : IDisposable
                         pendingOrderDeadlineTimestamp != 0 &&
                         Stopwatch.GetTimestamp() >= pendingOrderDeadlineTimestamp))
             {
-                // The native Z-order changes before WGC publishes the resulting
-                // source frame. Keep the last complete composition on screen
-                // instead of presenting a one-frame mixed old/new ordering.
                 error = null;
                 return true;
             }
@@ -642,43 +759,55 @@ internal sealed class GpuPortalOverlay : IDisposable
             if (lastPresentedCenter == screenCenter &&
                 presentedCaptureSerial == captureSerial &&
                 presentedCompositionOrderSerial == orderSerial &&
-                SourceBoundsEqual(lastPresentedSourceBounds, sourceBounds))
+                SourceBoundsEqual(count))
             {
                 error = null;
                 return true;
             }
 
-            var sourceData = new Vector4[MultilayerWindowResolver.MaximumLayerCount];
-            for (var index = 0; index < captureSources.Count; index++)
+            var portalFrameLeft = screenCenter.X - (swapChainWidth / 2);
+            var portalFrameTop = screenCenter.Y - (swapChainHeight / 2);
+            var localFrameLeft = portalFrameLeft - canvasBounds.Left;
+            var localFrameTop = portalFrameTop - canvasBounds.Top;
+
+            for (var index = 0; index < MultilayerWindowResolver.MaximumLayerCount; index++)
             {
-                var textureDescription = captureSources[index].Texture!.Description;
-                sourceData[index] = new Vector4(
-                    canvasBounds.Left - sourceBounds[index].Left,
-                    canvasBounds.Top - sourceBounds[index].Top,
-                    textureDescription.Width,
-                    textureDescription.Height);
+                if (index < count)
+                {
+                    var textureDescription = captureSources[index].Texture!.Description;
+                    reusableSourceData[index] = new Vector4(
+                        portalFrameLeft - reusableSourceBounds[index].Left,
+                        portalFrameTop - reusableSourceBounds[index].Top,
+                        textureDescription.Width,
+                        textureDescription.Height);
+                }
+                else
+                {
+                    reusableSourceData[index] = Vector4.Zero;
+                }
             }
 
             var parameters = new PortalShaderParameters(
-                sourceData[0],
+                reusableSourceData[0],
                 new Vector4(
-                    canvasWidth,
-                    canvasHeight,
+                    swapChainWidth,
+                    swapChainHeight,
                     geometry.Shape == PortalShape.Circle ? 0f : 1f,
                     geometry.EffectiveFeatherWidth),
                 new Vector4(
                     geometry.EffectiveCornerRadius,
                     geometry.Radius,
-                    captureSources.Count,
+                    count,
                     0f),
                 new Vector4(
-                    geometry.FrameWidth,
-                    geometry.FrameHeight,
-                    screenCenter.X - canvasBounds.Left,
-                    screenCenter.Y - canvasBounds.Top),
-                sourceData[1],
-                sourceData[2],
-                sourceData[3]);
+                    swapChainWidth,
+                    swapChainHeight,
+                    (swapChainWidth - 1) * 0.5f,
+                    (swapChainHeight - 1) * 0.5f),
+                reusableSourceData[1],
+                reusableSourceData[2],
+                reusableSourceData[3]);
+
             resources.Context.UpdateSubresource(
                 in parameters,
                 parameterBuffer,
@@ -690,44 +819,34 @@ internal sealed class GpuPortalOverlay : IDisposable
             resources.Context.ClearRenderTargetView(
                 renderTarget,
                 new Color4(0f, 0f, 0f, 0f));
-            var localFrameLeft = screenCenter.X - canvasBounds.Left -
-                                 (geometry.FrameWidth / 2);
-            var localFrameTop = screenCenter.Y - canvasBounds.Top -
-                                (geometry.FrameHeight / 2);
             resources.Context.RSSetViewport(
-                localFrameLeft,
-                localFrameTop,
-                geometry.FrameWidth,
-                geometry.FrameHeight,
+                0,
+                0,
+                swapChainWidth,
+                swapChainHeight,
                 0,
                 1);
             resources.Context.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
             resources.Context.VSSetShader(vertexShader);
             resources.Context.PSSetShader(pixelShader);
-            for (var index = 0; index < captureSources.Count; index++)
+            for (var index = 0; index < count; index++)
             {
                 resources.Context.PSSetShaderResource(
                     checked((uint)index),
                     captureSources[index].TextureView!);
             }
+
             resources.Context.PSSetSampler(0, sampler);
             resources.Context.PSSetConstantBuffer(0, parameterBuffer);
             resources.Context.Draw(3, 0);
-            for (var index = 0; index < captureSources.Count; index++)
+            for (var index = 0; index < count; index++)
             {
                 resources.Context.PSUnsetShaderResource(checked((uint)index));
             }
+
             resources.Context.UnsetRenderTargets();
-            // Clip at the DirectComposition visual as well as in HLSL. The
-            // transparent pixels outside this rectangle no longer depend on a
-            // full-screen layered HWND keeping its alpha state across DWM
-            // style/ownership transitions.
-            compositionClip.SetLeft(localFrameLeft).CheckError();
-            compositionClip.SetTop(localFrameTop).CheckError();
-            compositionClip.SetRight(
-                localFrameLeft + geometry.FrameWidth).CheckError();
-            compositionClip.SetBottom(
-                localFrameTop + geometry.FrameHeight).CheckError();
+            compositionVisual.SetOffsetX(localFrameLeft).CheckError();
+            compositionVisual.SetOffsetY(localFrameTop).CheckError();
             resources.CompositionDevice.Commit().CheckError();
             swapChain.Present(0, PresentFlags.None).CheckError();
             Interlocked.Increment(ref presentedFrames);
@@ -738,8 +857,8 @@ internal sealed class GpuPortalOverlay : IDisposable
                     NativeMethods.HwndTopMost,
                     canvasBounds.Left,
                     canvasBounds.Top,
-                    canvasWidth,
-                    canvasHeight,
+                    canvasBounds.Width,
+                    canvasBounds.Height,
                     NativeMethods.SwpNoActivate |
                     NativeMethods.SwpNoOwnerZOrder |
                     NativeMethods.SwpShowWindow))
@@ -756,7 +875,12 @@ internal sealed class GpuPortalOverlay : IDisposable
             windowShown = true;
             EnsureDisplayAboveProtected();
             lastPresentedCenter = screenCenter;
-            lastPresentedSourceBounds = sourceBounds;
+            for (var index = 0; index < count; index++)
+            {
+                lastPresentedSourceBounds[index] = reusableSourceBounds[index];
+            }
+
+            lastPresentedSourceCount = count;
             presentedCaptureSerial = captureSerial;
             presentedCompositionOrderSerial = orderSerial;
             if (pendingOrderSourceWindow != nint.Zero)
@@ -769,6 +893,35 @@ internal sealed class GpuPortalOverlay : IDisposable
 
         error = null;
         return true;
+    }
+
+    private void OnDisplaySettingsChanged(object? sender, EventArgs eventArgs)
+    {
+        displayBoundsDirty = true;
+    }
+
+    private void RefreshCanvasBoundsIfNeeded()
+    {
+        if (!displayBoundsDirty)
+        {
+            return;
+        }
+
+        displayBoundsDirty = false;
+        try
+        {
+            var updated = CreateVirtualCanvasBounds(SystemInformation.VirtualScreen);
+            canvasBounds = updated;
+            form.Bounds = new System.Drawing.Rectangle(
+                updated.Left,
+                updated.Top,
+                updated.Width,
+                updated.Height);
+        }
+        catch
+        {
+            // Keep existing bounds if display metrics are transiently unavailable.
+        }
     }
 
     private void EnsureDisplayAboveProtected()
@@ -787,10 +940,6 @@ internal sealed class GpuPortalOverlay : IDisposable
             return;
         }
 
-        // Reinsert the owned display immediately above its protected host.
-        // This never activates either window, keeps unrelated always-on-top
-        // applications above the F8 session, and does not disturb the
-        // protected host/source ordering maintained by ForegroundZOrderGuard.
         if (NativeMethods.SetWindowPos(
                 display,
                 host,
@@ -818,8 +967,6 @@ internal sealed class GpuPortalOverlay : IDisposable
             return false;
         }
 
-        // GW_HWNDPREV walks toward the front of the global top-level Z-order.
-        // A bounded walk also protects the heartbeat from a malformed chain.
         var inspected = 0;
         for (var window = NativeMethods.GetWindow(
                  reference,
@@ -885,7 +1032,7 @@ internal sealed class GpuPortalOverlay : IDisposable
         lock (gpuLock)
         {
             lastPresentedCenter = null;
-            lastPresentedSourceBounds = null;
+            lastPresentedSourceCount = 0;
             latestCaptureSerial = 0;
             presentedCaptureSerial = 0;
             presentedFrames = 0;
@@ -912,9 +1059,11 @@ internal sealed class GpuPortalOverlay : IDisposable
             return;
         }
 
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
         Hide();
         disposed = true;
         foregroundHeartbeat.Dispose();
+        foregroundGuard.Dispose();
         ownerGuard.Dispose();
         parameterBuffer.Dispose();
         sampler.Dispose();
@@ -952,6 +1101,20 @@ internal sealed class GpuPortalOverlay : IDisposable
             if (frame is null || !active)
             {
                 return;
+            }
+
+            var contentSize = frame.ContentSize;
+            if (contentSize.Width > 0 &&
+                contentSize.Height > 0 &&
+                (contentSize.Width != captureSource.PoolSize.Width ||
+                 contentSize.Height != captureSource.PoolSize.Height))
+            {
+                captureSource.PoolSize = contentSize;
+                sender.Recreate(
+                    resources.CaptureDevice,
+                    DirectXPixelFormat.B8G8R8A8UIntNormalized,
+                    2,
+                    contentSize);
             }
 
             var surfacePointer =
@@ -1015,34 +1178,31 @@ internal sealed class GpuPortalOverlay : IDisposable
         }
         catch (Exception exception)
         {
+            if (IsDeviceLostException(exception))
+            {
+                deviceLost = true;
+            }
+
             lock (gpuLock)
             {
-                // WGC may publish a final callback while a window is closing,
-                // resizing, or being replaced. A single source-frame failure
-                // must not tear down the shared DirectComposition surface: the
-                // last complete swap-chain frame remains valid and a later
-                // callback or reconciliation pass can recover this source.
                 if (active && captureSourceByPool.ContainsKey(sender))
                 {
-                    _ = exception;
                     Interlocked.Increment(ref recoverableCaptureFailureCount);
                 }
             }
         }
     }
 
-    private static bool SourceBoundsEqual(
-        IReadOnlyList<NativeMethods.Rect>? first,
-        IReadOnlyList<NativeMethods.Rect> second)
+    private bool SourceBoundsEqual(int count)
     {
-        if (first is null || first.Count != second.Count)
+        if (lastPresentedSourceCount != count)
         {
             return false;
         }
 
-        for (var index = 0; index < first.Count; index++)
+        for (var index = 0; index < count; index++)
         {
-            if (first[index] != second[index])
+            if (lastPresentedSourceBounds[index] != reusableSourceBounds[index])
             {
                 return false;
             }
@@ -1058,7 +1218,7 @@ internal sealed class GpuPortalOverlay : IDisposable
         {
             throw new ArgumentOutOfRangeException(
                 nameof(virtualScreen),
-                "Windows 虚拟屏幕尺寸必须为正数。" );
+                "Windows 虚拟屏幕尺寸必须为正数。");
         }
 
         return new NativeMethods.Rect(
@@ -1091,12 +1251,14 @@ internal sealed class GpuPortalOverlay : IDisposable
             nint window,
             GraphicsCaptureItem captureItem,
             Direct3D11CaptureFramePool framePool,
-            GraphicsCaptureSession session)
+            GraphicsCaptureSession session,
+            SizeInt32 poolSize)
         {
             Window = window;
             CaptureItem = captureItem;
             FramePool = framePool;
             Session = session;
+            PoolSize = poolSize;
         }
 
         internal nint Window { get; }
@@ -1107,6 +1269,8 @@ internal sealed class GpuPortalOverlay : IDisposable
 
         internal GraphicsCaptureSession Session { get; }
 
+        internal SizeInt32 PoolSize { get; set; }
+
         internal ID3D11Texture2D? Texture { get; set; }
 
         internal ID3D11ShaderResourceView? TextureView { get; set; }
@@ -1114,7 +1278,6 @@ internal sealed class GpuPortalOverlay : IDisposable
         internal long FrameSerial { get; set; }
 
         internal int ConsecutiveInvalidProbeCount { get; set; }
-
 
         internal static CaptureSource Create(
             nint window,
@@ -1125,18 +1288,25 @@ internal sealed class GpuPortalOverlay : IDisposable
             GraphicsCaptureSession? session = null;
             try
             {
+                var initialSize = captureItem.Size;
                 framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
                     captureDevice,
                     DirectXPixelFormat.B8G8R8A8UIntNormalized,
                     2,
-                    captureItem.Size);
+                    initialSize);
                 session = framePool.CreateCaptureSession(captureItem);
                 session.IsCursorCaptureEnabled = false;
+                if (SupportsBorderRequiredControl)
+                {
+                    GraphicsCaptureInterop.TryDisableCaptureBorder(session);
+                }
+
                 return new CaptureSource(
                     window,
                     captureItem,
                     framePool,
-                    session);
+                    session,
+                    initialSize);
             }
             catch
             {
@@ -1176,7 +1346,7 @@ internal sealed class GpuPortalOverlay : IDisposable
         if (sessionProtectedWindow == nint.Zero ||
             !NativeMethods.IsWindow(sessionProtectedWindow))
         {
-            error = "F8 会话的宿主窗口已经不可用。";
+            error = "透视会话的宿主窗口已经不可用。";
             return false;
         }
 
@@ -1210,12 +1380,9 @@ internal sealed class GpuPortalOverlay : IDisposable
                 invalidCurrentSources.Add(source.Window);
             }
         }
+
         if (invalidCurrentSources.Count == 0)
         {
-            // Physical promotion deliberately changes the captured Z-order.
-            // Do not interpret that valid reordering (or normal app-owned
-            // reorder events) as a new source set. Reconcile only when an
-            // existing capture actually closes, minimizes, or becomes invalid.
             error = null;
             return true;
         }
@@ -1251,6 +1418,7 @@ internal sealed class GpuPortalOverlay : IDisposable
                 .Take(MultilayerWindowResolver.MaximumLayerCount)
                 .ToArray();
         }
+
         var currentHandles = currentSources
             .Select(source => source.Window)
             .ToArray();
@@ -1261,8 +1429,6 @@ internal sealed class GpuPortalOverlay : IDisposable
             .ToArray();
         if (resolvedHandles.Length == 0)
         {
-            // There is no safe replacement yet. The last complete composition
-            // remains visible and a later pass can recover if a window appears.
             error = null;
             return true;
         }
@@ -1314,12 +1480,10 @@ internal sealed class GpuPortalOverlay : IDisposable
             {
                 RemovePendingSourcesNoThrow(addedSources);
                 Interlocked.Increment(ref sourceReconciliationRetryCount);
-                // The current capture list and last complete composition are
-                // still usable. Retry the replacement later without exposing
-                // the protected foreground window for a transient guard race.
                 error = null;
                 return true;
             }
+
             guardUpdated = true;
 
             CaptureSource[] removedSources;
@@ -1373,20 +1537,14 @@ internal sealed class GpuPortalOverlay : IDisposable
                 }
                 catch
                 {
-                    // The source has already been detached from the active
-                    // frame-pool map. Disposal races cannot invalidate the
-                    // committed replacement or its last presented frame.
+                    // Already detached from active frame-pool map.
                 }
             }
 
             if (removedSources.Length > 0)
             {
-                // Closing a non-activating source can make Windows choose an
-                // unrelated fallback foreground window. Re-assert the F8 host
-                // after the source set and its physical -1 are synchronized.
                 foregroundGuard.RestoreProtectedForegroundAfterSourceRemoval();
             }
-
             else
             {
                 foregroundGuard.EnsurePreserved();
@@ -1395,7 +1553,7 @@ internal sealed class GpuPortalOverlay : IDisposable
             error = null;
             return true;
         }
-        catch (Exception exception)
+        catch (Exception)
         {
             if (!sourcesCommitted)
             {
@@ -1407,11 +1565,8 @@ internal sealed class GpuPortalOverlay : IDisposable
                         out _);
                 }
             }
-            _ = exception;
+
             Interlocked.Increment(ref sourceReconciliationRetryCount);
-            // Dynamic backfill is an optional in-session repair. Its failure
-            // is recoverable while an already-presented composition exists.
-            // Keep that frame visible and retry on the next scheduled pass.
             error = null;
             return true;
         }
@@ -1434,8 +1589,7 @@ internal sealed class GpuPortalOverlay : IDisposable
             }
             catch
             {
-                // Best-effort cleanup for capture sessions that never became
-                // part of the committed source set.
+                // Best-effort cleanup.
             }
         }
     }

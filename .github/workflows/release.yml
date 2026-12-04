@@ -1,0 +1,43 @@
+name: Release Build
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-gpu-edition:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: 8.0.x
+      - name: Run non-GUI tests and static security audit
+        shell: pwsh
+        run: ./tests/run-non-gui-tests.ps1
+      - name: Build single-file EXE, portable ZIP, and SHA256SUMS
+        shell: pwsh
+        run: ./scripts/build-release.ps1
+      - name: Upload GitHub Release assets
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content -LiteralPath ./VERSION -Raw).Trim()
+          $tag = $env:GITHUB_REF_NAME
+          $outDir = "./artifacts/release-v$version"
+          $exe = Join-Path $outDir "PierceView-v$version-gpu-win-x64.exe"
+          $zip = Join-Path $outDir "PierceView-v$version-gpu-win-x64.zip"
+          $sums = Join-Path $outDir "SHA256SUMS.txt"
+          if (gh release view $tag 2>$null) {
+            Write-Output "Release $tag already exists; skipping upload."
+          }
+          else {
+            gh release create $tag $exe $zip $sums --generate-notes --title "PierceView $tag"
+          }

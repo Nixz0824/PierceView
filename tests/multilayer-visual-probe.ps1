@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
     [Int64]$ChatGptWindow,
 
@@ -389,6 +389,7 @@ try {
     # Four 2 ms Z-order samples now run inside every frame sample. Keep the
     # probe alive with enough teardown margin so the final iterations do not
     # observe the normal display-window shutdown as a missing frame.
+    Remove-Item -LiteralPath $portalOutput, $portalError -ErrorAction SilentlyContinue
     $portalProcess = Start-Process `
         -FilePath $portalPath `
         -ArgumentList @('--multilayer-probe-hwnd', "0x$($ChatGptWindow.ToString('X'))", '--probe-duration-ms', '3500') `
@@ -684,15 +685,13 @@ try {
     }
 }
 finally {
-    if ($portalProcess -and -not $portalProcess.HasExited) {
-        $portalProcess.CloseMainWindow() | Out-Null
-        $portalProcess.WaitForExit(2000) | Out-Null
-    }
-
-    foreach ($process in @($shallowProcess, $middleProcess, $deepProcess, $deepestProcess)) {
+    foreach ($process in @($portalProcess, $shallowProcess, $middleProcess, $deepProcess, $deepestProcess)) {
         if ($process -and -not $process.HasExited) {
             $process.CloseMainWindow() | Out-Null
-            $process.WaitForExit(2000) | Out-Null
+            if (-not $process.WaitForExit(2000)) {
+                $process.Kill()
+                $process.WaitForExit(1000) | Out-Null
+            }
         }
     }
 }

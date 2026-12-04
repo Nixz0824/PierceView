@@ -5,6 +5,7 @@ namespace WindowPortal;
 
 internal static class BrandResources
 {
+    private const string IconResourceName = "PierceView.App.ico";
     private const string LogoResourceName = "PierceView.Logo.png";
 
     internal static Bitmap? LoadLogoBitmap()
@@ -22,6 +23,14 @@ internal static class BrandResources
 
     internal static Icon LoadApplicationIcon()
     {
+        using var iconStream = Assembly.GetExecutingAssembly()
+            .GetManifestResourceStream(IconResourceName);
+        if (iconStream is not null)
+        {
+            using var loadedIcon = new Icon(iconStream);
+            return (Icon)loadedIcon.Clone();
+        }
+
         using var source = LoadLogoBitmap();
         if (source is null)
         {

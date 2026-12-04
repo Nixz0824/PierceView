@@ -1,10 +1,10 @@
-# 寸镜 / PierceView 2.3 兼容性说明
+# 寸镜 / PierceView 2.4 兼容性说明
 
-Compatibility notes for **PierceView 2.3 GPU Edition**. English follows each Chinese section.
+Compatibility notes for **PierceView 2.4 GPU Edition**. English follows each Chinese section.
 
 ## 支持范围 / Supported scope
 
-寸镜 2.3 优先使用 Windows Graphics Capture（WGC）捕获最多四个后台顶层窗口，并用 D3D11/DirectComposition 重建遮挡；不可用或失败时自动回退到 2.1.0 单层 DWM/CPU 管线。真实交互仍依赖 Win32 窗口 region。以下普通窗口通常兼容较好：
+寸镜 2.4 优先使用 Windows Graphics Capture（WGC）捕获最多四个后台顶层窗口，并用 D3D11/DirectComposition 重建遮挡；不可用或失败时自动回退到 2.1.0 单层 DWM/CPU 管线。真实交互仍依赖 Win32 窗口 region。以下普通窗口通常兼容较好：
 
 - 传统 Win32、WinForms、WPF 应用。
 - 常规浏览器页面，包括普通 Chromium/Edge/Chrome 页面。

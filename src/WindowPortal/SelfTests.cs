@@ -446,7 +446,7 @@ internal static class SelfTests
             return options.TraySmokeTestMilliseconds == 750;
         }, failures, ref total);
 
-        Check("品牌资源与最小设置窗口", () =>
+        Check("品牌资源与新版现代设置窗口", () =>
         {
             using var logo = BrandResources.LoadLogoBitmap();
             using var icon = BrandResources.LoadApplicationIcon();
@@ -458,21 +458,183 @@ internal static class SelfTests
                 new UserSettings(UserSettings.DefaultRadius, Localizer.English),
                 icon,
                 _ => true);
+            using var welcome = new WelcomeOnboardingForm(
+                Localizer.Chinese,
+                icon,
+                () => { });
             var controls = EnumerateControls(chineseForm).ToArray();
+            var quickSwitch = controls.OfType<ModernLanguageSwitch>().Single();
+            var switchedOk = !quickSwitch.IsEnglish;
+            quickSwitch.IsEnglish = true;
+            switchedOk &= englishForm.Text.Contains("PierceView", StringComparison.Ordinal) &&
+                          chineseForm.Text == englishForm.Text;
+            quickSwitch.IsEnglish = false;
+            switchedOk &= chineseForm.Text.Contains("寸镜", StringComparison.Ordinal);
+
             return logo is { Width: > 0, Height: > 0 } &&
-                   chineseForm.Text.Contains("寸镜", StringComparison.Ordinal) &&
-                   englishForm.Text.Contains("PierceView", StringComparison.Ordinal) &&
-                   controls.OfType<NumericUpDown>().Count() == 4 &&
-                   controls.OfType<ComboBox>().Count() == 2 &&
-                   controls.OfType<Button>().Count() == 2;
+                   switchedOk &&
+                   welcome.Text.Contains("寸镜", StringComparison.Ordinal) &&
+                   controls.OfType<ModernLanguageSwitch>().Count() == 1 &&
+                   controls.OfType<ModernStepper>().Count() == 3 &&
+                   controls.OfType<ModernSelect>().Count() == 4 &&
+                   controls.OfType<ModernSlider>().Count() == 1 &&
+                   controls.OfType<ModernToggleSwitch>().Count() == 2 &&
+                   controls.OfType<ModernButton>().Count() >= 8;
         }, failures, ref total);
 
-        Check("设置保存与读取", () => WithTemporaryStore((store, _) =>
+        Check("设置保存与读取（含快捷键、更新与游戏避让偏好）", () => WithTemporaryStore((store, _) =>
         {
-            var expected = new UserSettings(230, Localizer.English);
+            var expected = new UserSettings(
+                230,
+                Localizer.English,
+                UserSettings.RectangleMode,
+                520,
+                340,
+                30,
+                NativeMethods.VkXButton1,
+                UserSettings.ToggleActivationMode,
+                ShowReadyNotification: false,
+                CheckUpdatesOnStartup: false,
+                IgnoredUpdateVersion: "2.4.0",
+                GameSafetyMode: GameSafetyGuard.AutoPauseMode);
             store.Save(expected);
             return store.Exists && store.Load() == expected.Normalize();
         }), failures, ref total);
+
+        Check("游戏与反作弊智能避让分级识别", () =>
+        {
+            var normal = GameSafetyGuard.EvaluateSnapshot(
+                ["explorer", "chrome", "Code", "steam"],
+                isD3DFullScreen: false);
+            var resident = GameSafetyGuard.EvaluateSnapshot(
+                ["explorer", "vgtray", "vgc"],
+                isD3DFullScreen: false);
+            var activeGame = GameSafetyGuard.EvaluateSnapshot(
+                ["explorer", "vgc", "VALORANT-Win64-Shipping"],
+                isD3DFullScreen: false);
+            var antiCheat = GameSafetyGuard.EvaluateSnapshot(
+                ["explorer", "EasyAntiCheat_EOS"],
+                isD3DFullScreen: false);
+            var fullScreen = GameSafetyGuard.EvaluateSnapshot(
+                ["explorer", "SomeIndieGame"],
+                isD3DFullScreen: true);
+            return !normal.HasThreat &&
+                   resident.Kind == GameSafetyThreatKind.ResidentAntiCheat &&
+                   !resident.RequiresActiveAvoidance &&
+                   activeGame.Kind == GameSafetyThreatKind.ActiveAntiCheatOrGame &&
+                   activeGame.RequiresActiveAvoidance &&
+                   antiCheat.Kind == GameSafetyThreatKind.ActiveAntiCheatOrGame &&
+                   antiCheat.RequiresActiveAvoidance &&
+                   fullScreen.Kind == GameSafetyThreatKind.D3DFullScreen &&
+                   fullScreen.RequiresActiveAvoidance;
+        }, failures, ref total);
+
+        Check("多层几何保留自定义宽高与羽化", () =>
+        {
+            var legacy = new UserSettings(
+                220,
+                Localizer.Chinese,
+                PortalMode: null,
+                RectangleWidth: 560,
+                RectangleHeight: 360,
+                FeatherWidth: 32);
+            var geometry = legacy.CreateMultilayerGeometry();
+            return geometry == PortalGeometry.Rectangle(560, 360, 32);
+        }, failures, ref total);
+
+        Check("GPU 设备丢失异常识别", () =>
+        {
+            var removed = new System.Runtime.InteropServices.COMException(
+                "removed",
+                unchecked((int)0x887A0005));
+            var reset = new System.Runtime.InteropServices.COMException(
+                "reset",
+                unchecked((int)0x887A0007));
+            var normal = new InvalidOperationException("transient");
+            return GpuPortalOverlay.IsDeviceLostException(removed) &&
+                   GpuPortalOverlay.IsDeviceLostException(reset) &&
+                   !GpuPortalOverlay.IsDeviceLostException(normal);
+        }, failures, ref total);
+
+        Check("更新版本语义化比对", () =>
+            UpdateChecker.IsNewerVersion("2.3.0", "2.4.0") &&
+            UpdateChecker.IsNewerVersion("2.3.0", "v2.3.1") &&
+            UpdateChecker.IsNewerVersion("2.3.0-alpha.9", "2.3.0") &&
+            !UpdateChecker.IsNewerVersion("2.3.0", "2.3.0") &&
+            !UpdateChecker.IsNewerVersion("2.3.0", "2.2.9") &&
+            !UpdateChecker.IsNewerVersion("2.3.0", "2.3.0-alpha.9"),
+            failures,
+            ref total);
+
+        Check("Release JSON 解析与官方域名兜底", () =>
+        {
+            var valid = UpdateChecker.TryParseLatestReleaseJson(
+                "{\"tag_name\":\"v2.4.0\",\"html_url\":\"https://github.com/Nixz0824/PierceView/releases/tag/v2.4.0\",\"body\":\"Improved GPU swap chain\"}",
+                out var release);
+            var untrusted = UpdateChecker.TryParseLatestReleaseJson(
+                "{\"tag_name\":\"v2.4.1\",\"html_url\":\"https://evil.example/fake\",\"body\":\"x\"}",
+                out var sanitized);
+            return valid &&
+                   release is not null &&
+                   release.NormalizedVersion == "2.4.0" &&
+                   release.ReleaseUrl.EndsWith("/v2.4.0", StringComparison.Ordinal) &&
+                   untrusted &&
+                   sanitized is not null &&
+                   sanitized.ReleaseUrl == UpdateChecker.ReleasesPageUrl;
+        }, failures, ref total);
+
+        Check("脱敏诊断与问题反馈链接", () =>
+        {
+            var settings = UserSettings.CreateDefault();
+            var diagnostics = FeedbackHelper.BuildSanitizedDiagnostics("2.3.0", "GPU/WGC", settings);
+            var url = FeedbackHelper.BuildFeedbackIssueUrl("2.3.0", "GPU/WGC", settings, Localizer.Chinese);
+            return diagnostics.Contains("2.3.0", StringComparison.Ordinal) &&
+                   diagnostics.Contains("GPU/WGC", StringComparison.Ordinal) &&
+                   url.StartsWith(FeedbackHelper.NewIssueBaseUrl, StringComparison.Ordinal);
+        }, failures, ref total);
+
+        Check("崩溃恢复账本生命周期", () =>
+        {
+            var path = Path.Combine(
+                Path.GetTempPath(),
+                "PierceView.SelfTest",
+                $"ledger-{Guid.NewGuid():N}.json");
+            try
+            {
+                SessionRecoveryLedger.WriteActiveSession(
+                    new SessionRecoveryLedger.ActiveSessionRecord(
+                        Environment.ProcessId,
+                        0,
+                        0,
+                        HostTopmostApplied: false,
+                        HostRegionApplied: false,
+                        Sources: []),
+                    path);
+                var existed = File.Exists(path);
+                var recovered = SessionRecoveryLedger.RecoverOrphanedSessionIfAny(path);
+                return existed && recovered == 0 && !File.Exists(path);
+            }
+            finally
+            {
+                SessionRecoveryLedger.ClearActiveSession(path);
+            }
+        }, failures, ref total);
+
+        Check("非法参数与越界校验", () =>
+            Throws<ArgumentException>(() => PortalOptions.Parse(["--poll-ms", "1"])) &&
+            Throws<ArgumentException>(() => PortalOptions.Parse(["--probe-duration-ms", "999999"])) &&
+            Throws<ArgumentException>(() => PortalOptions.ParseWindowHandle("0")) &&
+            Throws<ArgumentException>(() => PortalOptions.ParseWindowHandle("not-a-handle")),
+            failures,
+            ref total);
+
+        Check("中英双语文案完整性", () =>
+        {
+            var properties = typeof(UiText).GetProperties();
+            return properties.All(p =>
+                !string.IsNullOrWhiteSpace(p.GetValue(UiText.Chinese) as string) &&
+                !string.IsNullOrWhiteSpace(p.GetValue(UiText.English) as string));
+        }, failures, ref total);
 
         Check("损坏设置安全回退", () => WithTemporaryStore((store, path) =>
         {

@@ -25,12 +25,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Stage clean landing bundle
+        run: |
+          mkdir -p _site/assets
+          cp landing/index.html landing/styles.css landing/app.js _site/
+          cp landing/assets/pierceview-logo-64.png landing/assets/og-cover.png landing/assets/ref-note.svg _site/assets/
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Upload landing artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: landing
+          path: _site
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

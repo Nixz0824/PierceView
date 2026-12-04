@@ -16,6 +16,7 @@ internal sealed class ForegroundZOrderGuard : IDisposable
     private const uint WineventSkipOwnProcess = 0x0002;
     private const int RecoveryFollowUpPasses = 8;
     private const int RecoveryFollowUpMilliseconds = 2;
+    private const int MaximumZOrderTraversalSteps = 16_384;
 
     private readonly NativeMethods.WinEventCallback _eventCallback;
     private readonly NonActivatingWindowGuard _interactionGuard = new();
@@ -172,6 +173,8 @@ internal sealed class ForegroundZOrderGuard : IDisposable
             _protectedTopmostApplied = true;
         }
 
+        PublishRecoveryLedgerLocked();
+
         error = null;
         return true;
     }
@@ -306,6 +309,8 @@ internal sealed class ForegroundZOrderGuard : IDisposable
             {
                 MoveBehindProtectedWindow(_sourceWindow);
             }
+
+            PublishRecoveryLedgerLocked();
         }
 
         error = null;
@@ -391,6 +396,7 @@ internal sealed class ForegroundZOrderGuard : IDisposable
             _pendingForegroundWindow = nint.Zero;
             _forceProtectedForegroundDuringRecovery = 0;
             _restoringForeground = false;
+            SessionRecoveryLedger.ClearActiveSession();
         }
     }
 
@@ -464,6 +470,7 @@ internal sealed class ForegroundZOrderGuard : IDisposable
     {
         try
         {
+            using var waiter = new HighResolutionWaiter();
             // Pass zero runs without a forced sleep. Follow-up passes then watch
             // the short activation burst at sub-frame intervals. This preserves
             // the old eventual recovery guarantee without guaranteeing one or
@@ -472,7 +479,7 @@ internal sealed class ForegroundZOrderGuard : IDisposable
             {
                 if (pass > 0)
                 {
-                    Thread.Sleep(RecoveryFollowUpMilliseconds);
+                    waiter.Wait(RecoveryFollowUpMilliseconds);
                 }
 
                 lock (_recoveryGate)
@@ -646,6 +653,13 @@ internal sealed class ForegroundZOrderGuard : IDisposable
     {
         var currentThread = NativeMethods.GetCurrentThreadId();
         var foreground = NativeMethods.GetForegroundWindow();
+        if (NativeMethods.IsHungAppWindow(_protectedWindow) ||
+            (foreground != nint.Zero && NativeMethods.IsHungAppWindow(foreground)))
+        {
+            _ = NativeMethods.SetForegroundWindow(_protectedWindow);
+            return;
+        }
+
         var foregroundThread = foreground == nint.Zero
             ? 0
             : NativeMethods.GetWindowThreadProcessId(foreground, out _);
@@ -698,11 +712,12 @@ internal sealed class ForegroundZOrderGuard : IDisposable
 
     private bool IsSourceApplicationAboveHost()
     {
+        var inspected = 0;
         for (var window = NativeMethods.GetWindow(
                  _protectedWindow,
                  NativeMethods.GwHwndPrevious);
-             window != nint.Zero;
-             window = NativeMethods.GetWindow(window, NativeMethods.GwHwndPrevious))
+             window != nint.Zero && inspected < MaximumZOrderTraversalSteps;
+             window = NativeMethods.GetWindow(window, NativeMethods.GwHwndPrevious), inspected++)
         {
             if (NativeMethods.IsWindowVisible(window) && BelongsToSourceApplication(window))
             {
@@ -725,11 +740,12 @@ internal sealed class ForegroundZOrderGuard : IDisposable
         // and the transparent display surface may be above the source in the
         // topmost band; only another captured source above the selected one is
         // a visual/input ordering mismatch.
+        var inspected = 0;
         for (var window = NativeMethods.GetWindow(
                  _sourceWindow,
                  NativeMethods.GwHwndPrevious);
-             window != nint.Zero;
-             window = NativeMethods.GetWindow(window, NativeMethods.GwHwndPrevious))
+             window != nint.Zero && inspected < MaximumZOrderTraversalSteps;
+             window = NativeMethods.GetWindow(window, NativeMethods.GwHwndPrevious), inspected++)
         {
             if (_sourceWindows.Contains(window))
             {
@@ -816,6 +832,24 @@ internal sealed class ForegroundZOrderGuard : IDisposable
             window,
             NativeMethods.GwlExStyle);
         return (extendedStyle.ToInt64() & NativeMethods.WsExTopmost) != 0;
+    }
+
+    private void PublishRecoveryLedgerLocked()
+    {
+        if (_protectedWindow == nint.Zero)
+        {
+            return;
+        }
+
+        _ = NativeMethods.GetWindowThreadProcessId(_protectedWindow, out var hostProcessId);
+        SessionRecoveryLedger.WriteActiveSession(
+            new SessionRecoveryLedger.ActiveSessionRecord(
+                Environment.ProcessId,
+                _protectedWindow.ToInt64(),
+                hostProcessId,
+                _protectedTopmostApplied,
+                HostRegionApplied: true,
+                _interactionGuard.SnapshotGuardedEntries()));
     }
 
     private static string Win32Error(string message, int error) =>

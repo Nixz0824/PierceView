@@ -1,8 +1,8 @@
 # 参与寸镜 / Contributing to PierceView
 
-感谢你帮助寸镜变得更稳定。欢迎提交缺陷、兼容性报告、文档改进和测试补充。1.0 定位为轻量托盘小工具与单层圆形透视；请保持范围克制，避免把无关平台能力塞进本版本。
+感谢你帮助寸镜变得更稳定。欢迎提交缺陷、兼容性报告、文档改进和测试补充。2.4 定位为轻量 Windows 托盘工具与最多四层 GPU 实时透视（含自动 CPU 回退与非侵入式游戏避让）；请保持范围克制，避免把无关平台能力或遥测塞进本版本。
 
-Thank you for helping PierceView become more reliable. Bug reports, compatibility findings, documentation improvements, and tests are welcome. Version 1.0 is a lightweight tray utility with a single-layer circular portal—please keep the scope tight and avoid unrelated platform features.
+Thank you for helping PierceView become more reliable. Bug reports, compatibility findings, documentation improvements, and tests are welcome. Version 2.4 is a lightweight Windows tray utility with up to four-layer GPU occlusion reconstruction, non-invasive game safety avoidance, and automatic CPU fallback—please keep the scope tight and avoid unrelated platform features or telemetry.
 
 ## 许可与贡献 / License & contributions
 
@@ -45,7 +45,7 @@ pwsh -File .\tests\tray-smoke-test.ps1
 ## 提交原则 / Pull request principles
 
 - 保持托盘小工具定位，不引入账号、云服务、复杂前后端或无关依赖。Keep the tray-utility scope; do not add accounts, cloud services, complex frontends/backends, or unrelated dependencies.
-- 1.0.x 优先接受稳定性、兼容性、恢复、文案与发布工程改进。Version 1.0.x prefers stability, compatibility, restore, copy, and release-engineering improvements.
+- 2.4.x 优先接受稳定性、兼容性、性能、恢复、无障碍、文案与发布工程改进。Version 2.4.x prefers stability, compatibility, performance, recovery, accessibility, copy, and release-engineering improvements.
 - 不绕过 DRM、UAC、反作弊或其他保护机制。Do not bypass DRM, UAC, anti-cheat, or other protection mechanisms.
 - 用户可见文案和仓库主页素材保持简体中文与 English 对照。Keep user-facing copy and repository-homepage assets bilingual in Simplified Chinese and English.
 - 更新行为时同步更新测试、CHANGELOG 与相关公开文档。Update tests, CHANGELOG, and related public documentation when behavior changes.

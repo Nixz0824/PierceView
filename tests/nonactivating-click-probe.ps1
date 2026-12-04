@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
     [Int64]$ChatGptWindow,
 
@@ -414,13 +414,13 @@ try {
     }
 }
 finally {
-    if ($portalProcess -and -not $portalProcess.HasExited) {
-        $portalProcess.CloseMainWindow() | Out-Null
-        $portalProcess.WaitForExit(2000) | Out-Null
-    }
-
-    if ($targetProcess -and -not $targetProcess.HasExited) {
-        $targetProcess.CloseMainWindow() | Out-Null
-        $targetProcess.WaitForExit(2000) | Out-Null
+    foreach ($proc in @($portalProcess, $targetProcess)) {
+        if ($proc -and -not $proc.HasExited) {
+            $proc.CloseMainWindow() | Out-Null
+            if (-not $proc.WaitForExit(2000)) {
+                $proc.Kill()
+                $proc.WaitForExit(1000) | Out-Null
+            }
+        }
     }
 }

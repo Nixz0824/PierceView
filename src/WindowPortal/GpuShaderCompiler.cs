@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using Vortice.Direct3D;
 
@@ -7,8 +9,29 @@ namespace WindowPortal;
 internal static class GpuShaderCompiler
 {
     private const uint EnableStrictness = 1u << 11;
+    private static readonly ConcurrentDictionary<string, byte[]> BytecodeCache = new(StringComparer.Ordinal);
 
     internal static byte[] Compile(
+        string source,
+        string entryPoint,
+        string targetProfile)
+    {
+        var cacheKey = CreateCacheKey(source, entryPoint, targetProfile);
+        return BytecodeCache.GetOrAdd(
+            cacheKey,
+            _ => CompileCore(source, entryPoint, targetProfile));
+    }
+
+    private static string CreateCacheKey(
+        string source,
+        string entryPoint,
+        string targetProfile)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(source));
+        return $"{entryPoint}|{targetProfile}|{Convert.ToHexString(hash)}";
+    }
+
+    private static byte[] CompileCore(
         string source,
         string entryPoint,
         string targetProfile)

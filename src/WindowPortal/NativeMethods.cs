@@ -146,8 +146,54 @@ internal static class NativeMethods
 		}
 	}
 
-	internal const int VkF8 = 119;
 	internal const int VkLButton = 1;
+	internal const int VkRButton = 2;
+	internal const int VkXButton1 = 5;
+	internal const int VkXButton2 = 6;
+	internal const int VkControl = 0x11;
+	internal const int VkCapsLock = 0x14;
+	internal const int VkPause = 0x13;
+	internal const int VkInsert = 0x2D;
+	internal const int VkF6 = 117;
+	internal const int VkF7 = 118;
+	internal const int VkF8 = 119;
+	internal const int VkF9 = 120;
+	internal const int VkF10 = 121;
+	internal const int VkScroll = 0x91;
+	internal const int VkAdd = 0x6B;
+	internal const int VkSubtract = 0x6D;
+	internal const int VkOemPlus = 0xBB;
+	internal const int VkOemMinus = 0xBD;
+	internal const int SmSwapButton = 23;
+	internal const uint DwmwaUseImmersiveDarkMode = 20u;
+	internal const uint DwmwaWindowCornerPreference = 33u;
+	internal const uint DwmwaBorderColor = 34u;
+	internal const int DwmwcpRound = 2;
+	internal const int WmNcLButtonDown = 0x00A1;
+	internal const int HtCaption = 2;
+	internal const uint SwpAsyncWindowPos = 0x4000u;
+
+	[StructLayout(LayoutKind.Sequential)]
+	internal struct LastInputInfo
+	{
+		internal uint Size;
+		internal uint Time;
+	}
+
+	[StructLayout(LayoutKind.Sequential)]
+	internal struct UpdateLayeredWindowInfo
+	{
+		internal uint Size;
+		internal nint HdcDst;
+		internal nint PptDst;
+		internal nint Psize;
+		internal nint HdcSrc;
+		internal nint PptSrc;
+		internal int CrKey;
+		internal nint Pblend;
+		internal uint Flags;
+		internal nint PrcDirty;
+	}
 
 	private static readonly nint DpiAwarenessContextPerMonitorAwareV2 = new IntPtr(-4);
 
@@ -408,6 +454,133 @@ internal static class NativeMethods
 		internal uint BiClrUsed;
 
 		internal uint BiClrImportant;
+	}
+
+	internal const int QunsRunningD3DFullScreen = 3;
+
+	[DllImport("shell32.dll")]
+	internal static extern int SHQueryUserNotificationState(out int state);
+
+	internal static bool IsRunningD3DFullScreen()
+	{
+		try
+		{
+			return SHQueryUserNotificationState(out var state) == 0 &&
+			       state == QunsRunningD3DFullScreen;
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	[DllImport("user32.dll")]
+	internal static extern int GetSystemMetrics(int index);
+
+	[DllImport("user32.dll")]
+	[return: MarshalAs(UnmanagedType.Bool)]
+	internal static extern bool GetLastInputInfo(ref LastInputInfo info);
+
+	[DllImport("user32.dll")]
+	[return: MarshalAs(UnmanagedType.Bool)]
+	internal static extern bool IsHungAppWindow(nint window);
+
+	[DllImport("user32.dll", SetLastError = true)]
+	[return: MarshalAs(UnmanagedType.Bool)]
+	internal static extern bool UpdateLayeredWindowIndirect(
+		nint window,
+		ref UpdateLayeredWindowInfo info);
+
+	[DllImport("dwmapi.dll")]
+	internal static extern int DwmSetWindowAttribute(
+		nint window,
+		uint attribute,
+		ref int value,
+		int valueSize);
+
+	[DllImport("uxtheme.dll", EntryPoint = "#132")]
+	[return: MarshalAs(UnmanagedType.Bool)]
+	private static extern bool ShouldAppsUseDarkModeNative();
+
+	internal static int GetPrimaryMouseButtonVirtualKey() =>
+		GetSystemMetrics(SmSwapButton) != 0 ? VkRButton : VkLButton;
+
+	internal static uint GetIdleMilliseconds()
+	{
+		var info = new LastInputInfo
+		{
+			Size = (uint)Marshal.SizeOf<LastInputInfo>()
+		};
+		if (!GetLastInputInfo(ref info))
+		{
+			return 0;
+		}
+
+		return unchecked((uint)Environment.TickCount - info.Time);
+	}
+
+	internal static bool ShouldUseDarkMode()
+	{
+		try
+		{
+			return ShouldAppsUseDarkModeNative();
+		}
+		catch
+		{
+			return false;
+		}
+	}
+
+	[DllImport("user32.dll")]
+	[return: MarshalAs(UnmanagedType.Bool)]
+	internal static extern bool ReleaseCapture();
+
+	internal static void BeginWindowDrag(nint window)
+	{
+		_ = ReleaseCapture();
+		_ = SendMessage(window, WmNcLButtonDown, new nint(HtCaption), nint.Zero);
+	}
+
+	internal static void TryApplyModernWindowChrome(nint window, bool dark, Color borderColor)
+	{
+		TryApplyImmersiveDarkTitleBar(window, dark);
+		try
+		{
+			var corner = DwmwcpRound;
+			_ = DwmSetWindowAttribute(
+				window,
+				DwmwaWindowCornerPreference,
+				ref corner,
+				Marshal.SizeOf<int>());
+
+			var colorRef = borderColor.R | (borderColor.G << 8) | (borderColor.B << 16);
+			_ = DwmSetWindowAttribute(
+				window,
+				DwmwaBorderColor,
+				ref colorRef,
+				Marshal.SizeOf<int>());
+		}
+		catch
+		{
+			// Gracefully ignored on Windows 10.
+		}
+	}
+
+	internal static void TryApplyImmersiveDarkTitleBar(nint window, bool enabled)
+	{
+		try
+		{
+			var value = enabled ? 1 : 0;
+			_ = DwmSetWindowAttribute(
+				window,
+				DwmwaUseImmersiveDarkMode,
+				ref value,
+				Marshal.SizeOf<int>());
+		}
+		catch
+		{
+			// Unsupported on older Windows 10 builds.
+		}
 	}
 
 	internal static void TryEnablePerMonitorDpiAwareness()

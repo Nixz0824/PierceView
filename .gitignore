@@ -15,6 +15,9 @@ recovered/
 
 # Private planning, research, and design drafts (not for the public repo)
 private/
+AI_HANDOFF.md
+docs/HANDOFF-*.md
+AI带教/
 
 # Local diagnostics and desktop captures
 diagnostics/

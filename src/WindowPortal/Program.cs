@@ -8,6 +8,8 @@ internal static class Program
 {
     private const string SingleInstanceName =
         "Local\\PierceView.SingleInstance.2D9EE2AF-9F96-4C79-9F48-12E087B8A1A4";
+    private const string ShowSettingsSignalName =
+        "Local\\PierceView.ShowSettings.2D9EE2AF-9F96-4C79-9F48-12E087B8A1A4";
 
     [STAThread]
     private static int Main(string[] args)
@@ -109,6 +111,11 @@ internal static class Program
             out var ownsMutex);
         if (!ownsMutex)
         {
+            if (TrySignalExistingInstanceToShowSettings())
+            {
+                return 0;
+            }
+
             var text = Localizer.Get(settings.Language);
             MessageBox.Show(
                 text.AlreadyRunning,
@@ -118,17 +125,31 @@ internal static class Program
             return 0;
         }
 
+        // Clean up any orphaned host/source window modifications left behind if
+        // a previous session was force-killed while holding the trigger key.
+        _ = SessionRecoveryLedger.RecoverOrphanedSessionIfAny();
+
+        using var showSettingsSignal = new EventWaitHandle(
+            initialState: false,
+            EventResetMode.AutoReset,
+            ShowSettingsSignalName);
         try
         {
             _ = Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += (_, _) =>
+            {
+                _ = SessionRecoveryLedger.RecoverOrphanedSessionIfAny();
+            };
             using var context = new PierceViewApplicationContext(
                 settingsStore,
                 settings,
                 firstRun,
                 options.PollMilliseconds,
-                options.TraySmokeTestMilliseconds);
+                options.TraySmokeTestMilliseconds,
+                showSettingsSignal);
             Application.Run(context);
             return 0;
         }
@@ -553,7 +574,20 @@ internal static class Program
         };
     }
 
-    private static string GetProductVersion()
+    private static bool TrySignalExistingInstanceToShowSettings()
+    {
+        try
+        {
+            using var signal = EventWaitHandle.OpenExisting(ShowSettingsSignalName);
+            return signal.Set();
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static string GetProductVersion()
     {
         var attribute = typeof(Program).Assembly
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>();

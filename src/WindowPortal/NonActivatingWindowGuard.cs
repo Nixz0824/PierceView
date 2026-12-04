@@ -1,148 +1,177 @@
-using System;
-using System.Collections.Generic;
 using System.ComponentModel;
-using System.Linq;
 using System.Runtime.InteropServices;
 
 namespace WindowPortal;
 
 internal sealed class NonActivatingWindowGuard : IDisposable
 {
-	private readonly record struct GuardedWindowState(uint ProcessId, nint OriginalExtendedStyle, bool ChangedStyle);
+    private const uint RefreshStyleFlags =
+        NativeMethods.SwpNoSize |
+        NativeMethods.SwpNoMove |
+        NativeMethods.SwpNoZOrder |
+        NativeMethods.SwpNoActivate |
+        NativeMethods.SwpFrameChanged;
 
-	private readonly Dictionary<nint, GuardedWindowState> _windows = new Dictionary<nint, GuardedWindowState>();
+    private readonly record struct GuardedWindowState(
+        uint ProcessId,
+        nint OriginalExtendedStyle,
+        bool ChangedStyle);
 
-	internal int Count => _windows.Count;
+    private readonly Dictionary<nint, GuardedWindowState> _windows = new();
 
-	internal bool Contains(nint window)
-	{
-		return _windows.ContainsKey(window);
-	}
+    internal int Count => _windows.Count;
 
-	internal bool TryEnable(nint window, out string? error)
-	{
-		Restore();
-		return TryAdd(window, out error);
-	}
+    internal bool Contains(nint window) => _windows.ContainsKey(window);
 
-	internal bool TryAdd(nint window, out string? error)
-	{
-		if (window == IntPtr.Zero || !NativeMethods.IsWindow(window))
-		{
-			error = "后台窗口已经不可用，无法启用非激活交互。";
-			return false;
-		}
-		if (_windows.ContainsKey(window))
-		{
-			error = null;
-			return true;
-		}
-		NativeMethods.GetWindowThreadProcessId(window, out var processId);
-		if (processId == 0)
-		{
-			error = "无法识别后台窗口的进程。";
-			return false;
-		}
-		Marshal.SetLastPInvokeError(0);
-		nint windowLongPtr = NativeMethods.GetWindowLongPtr(window, -20);
-		int lastPInvokeError = Marshal.GetLastPInvokeError();
-		if (windowLongPtr == IntPtr.Zero && lastPInvokeError != 0)
-		{
-			error = Win32Error("无法读取后台窗口的扩展样式", lastPInvokeError);
-			return false;
-		}
-		bool flag = (((IntPtr)windowLongPtr).ToInt64() & NativeMethods.WsExNoActivate) == 0;
-		if (flag)
-		{
-			nint newValue = new IntPtr(
-				((IntPtr)windowLongPtr).ToInt64() | NativeMethods.WsExNoActivate);
-			Marshal.SetLastPInvokeError(0);
-			nint num = NativeMethods.SetWindowLongPtr(window, -20, newValue);
-			int lastPInvokeError2 = Marshal.GetLastPInvokeError();
-			if (num == IntPtr.Zero && lastPInvokeError2 != 0)
-			{
-				error = Win32Error("无法阻止后台窗口在点击时置前", lastPInvokeError2);
-				return false;
-			}
-			if (!RefreshWindowStyle(window))
-			{
-				int lastPInvokeError3 = Marshal.GetLastPInvokeError();
-				NativeMethods.SetWindowLongPtr(window, -20, windowLongPtr);
-				RefreshWindowStyle(window);
-				error = Win32Error("无法刷新后台窗口的非激活样式", lastPInvokeError3);
-				return false;
-			}
-		}
-		_windows.Add(window, new GuardedWindowState(processId, windowLongPtr, flag));
-		error = null;
-		return true;
-	}
+    internal SessionRecoveryLedger.GuardedSourceEntry[] SnapshotGuardedEntries() =>
+        _windows
+            .Where(pair => pair.Value.ChangedStyle)
+            .Select(pair => new SessionRecoveryLedger.GuardedSourceEntry(
+                pair.Key.ToInt64(),
+                pair.Value.ProcessId,
+                pair.Value.OriginalExtendedStyle.ToInt64()))
+            .ToArray();
 
-	internal bool TryRemove(nint window)
-	{
-		if (!_windows.Remove(window, out var guardedWindowState))
-		{
-			return false;
-		}
+    internal bool TryEnable(nint window, out string? error)
+    {
+        Restore();
+        return TryAdd(window, out error);
+    }
 
-		RestoreWindow(window, guardedWindowState);
-		return true;
-	}
+    internal bool TryAdd(nint window, out string? error)
+    {
+        if (window == nint.Zero || !NativeMethods.IsWindow(window))
+        {
+            error = "后台窗口已经不可用，无法启用非激活交互。";
+            return false;
+        }
 
-	internal void Restore()
-	{
-		KeyValuePair<nint, GuardedWindowState>[] array = _windows.ToArray();
-		_windows.Clear();
-		foreach (var keyValuePair in array)
-		{
-			RestoreWindow(keyValuePair.Key, keyValuePair.Value);
-		}
-	}
+        if (_windows.ContainsKey(window))
+        {
+            error = null;
+            return true;
+        }
 
-	public void Dispose()
-	{
-		Restore();
-		GC.SuppressFinalize(this);
-	}
+        _ = NativeMethods.GetWindowThreadProcessId(window, out var processId);
+        if (processId == 0)
+        {
+            error = "无法识别后台窗口的进程。";
+            return false;
+        }
 
-	private static bool IsSameWindow(nint window, uint expectedProcessId)
-	{
-		if (!NativeMethods.IsWindow(window))
-		{
-			return false;
-		}
-		NativeMethods.GetWindowThreadProcessId(window, out var processId);
-		return processId == expectedProcessId;
-	}
+        Marshal.SetLastPInvokeError(0);
+        var originalStyle = NativeMethods.GetWindowLongPtr(window, NativeMethods.GwlExStyle);
+        var readError = Marshal.GetLastPInvokeError();
+        if (originalStyle == nint.Zero && readError != 0)
+        {
+            error = Win32Error("无法读取后台窗口的扩展样式", readError);
+            return false;
+        }
 
-	private static void RestoreWindow(
-		nint window,
-		GuardedWindowState guardedWindowState)
-	{
-		if (!guardedWindowState.ChangedStyle ||
-			!IsSameWindow(window, guardedWindowState.ProcessId))
-		{
-			return;
-		}
+        var needsChange = (originalStyle.ToInt64() & NativeMethods.WsExNoActivate) == 0;
+        if (needsChange)
+        {
+            var updatedStyle = new nint(
+                originalStyle.ToInt64() | NativeMethods.WsExNoActivate);
+            Marshal.SetLastPInvokeError(0);
+            var previousStyle = NativeMethods.SetWindowLongPtr(
+                window,
+                NativeMethods.GwlExStyle,
+                updatedStyle);
+            var writeError = Marshal.GetLastPInvokeError();
+            if (previousStyle == nint.Zero && writeError != 0)
+            {
+                error = Win32Error("无法阻止后台窗口在点击时置前", writeError);
+                return false;
+            }
 
-		NativeMethods.SetWindowLongPtr(
-			window,
-			NativeMethods.GwlExStyle,
-			guardedWindowState.OriginalExtendedStyle);
-		RefreshWindowStyle(window);
-	}
+            if (!RefreshWindowStyle(window))
+            {
+                var refreshError = Marshal.GetLastPInvokeError();
+                _ = NativeMethods.SetWindowLongPtr(
+                    window,
+                    NativeMethods.GwlExStyle,
+                    originalStyle);
+                _ = RefreshWindowStyle(window);
+                error = Win32Error("无法刷新后台窗口的非激活样式", refreshError);
+                return false;
+            }
+        }
 
-	private static bool RefreshWindowStyle(nint window)
-	{
-		return NativeMethods.SetWindowPos(window, IntPtr.Zero, 0, 0, 0, 0, 55u);
-	}
+        _windows.Add(
+            window,
+            new GuardedWindowState(processId, originalStyle, needsChange));
+        error = null;
+        return true;
+    }
 
-	private static string Win32Error(string message, int error)
-	{
-		if (error != 0)
-		{
-			return $"{message}：{new Win32Exception(error).Message}（{error}）";
-		}
-		return message;
-	}
+    internal bool TryRemove(nint window)
+    {
+        if (!_windows.Remove(window, out var guardedWindowState))
+        {
+            return false;
+        }
+
+        RestoreWindow(window, guardedWindowState);
+        return true;
+    }
+
+    internal void Restore()
+    {
+        var entries = _windows.ToArray();
+        _windows.Clear();
+        foreach (var entry in entries)
+        {
+            RestoreWindow(entry.Key, entry.Value);
+        }
+    }
+
+    public void Dispose()
+    {
+        Restore();
+        GC.SuppressFinalize(this);
+    }
+
+    private static bool IsSameWindow(nint window, uint expectedProcessId)
+    {
+        if (!NativeMethods.IsWindow(window))
+        {
+            return false;
+        }
+
+        _ = NativeMethods.GetWindowThreadProcessId(window, out var processId);
+        return processId == expectedProcessId;
+    }
+
+    private static void RestoreWindow(
+        nint window,
+        GuardedWindowState guardedWindowState)
+    {
+        if (!guardedWindowState.ChangedStyle ||
+            !IsSameWindow(window, guardedWindowState.ProcessId))
+        {
+            return;
+        }
+
+        _ = NativeMethods.SetWindowLongPtr(
+            window,
+            NativeMethods.GwlExStyle,
+            guardedWindowState.OriginalExtendedStyle);
+        _ = RefreshWindowStyle(window);
+    }
+
+    private static bool RefreshWindowStyle(nint window) =>
+        NativeMethods.SetWindowPos(
+            window,
+            nint.Zero,
+            0,
+            0,
+            0,
+            0,
+            RefreshStyleFlags);
+
+    private static string Win32Error(string message, int error) =>
+        error == 0
+            ? message
+            : $"{message}：{new Win32Exception(error).Message}（{error}）";
 }

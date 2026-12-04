@@ -10,7 +10,7 @@
 
 PierceView is a lightweight Windows tray utility. Hold `F8` to open a rounded feathered rectangular portal around the pointer. It reconstructs up to four windows behind the host at their real positions, letting you view, scroll, click, or drag visible background content without leaving your current work. Release the key to restore the foreground immediately.
 
-**当前公开版本 / Current public release:** `2.3.0 GPU Edition / GPU 版本`　|　**稳定回退版 / Stable fallback:** `2.1.0 CPU Edition / CPU 版本`
+**当前公开版本 / Current public release:** `2.4.0 GPU Edition / GPU 版本`　|　**稳定回退版 / Stable fallback:** `2.1.0 CPU Edition / CPU 版本`
 
 > **无需安装 / No installer** · **本地运行 / Local only** · **GPU 优先、CPU 自动回退 / GPU-first with automatic CPU fallback**
 
@@ -59,7 +59,8 @@ Clicking a genuinely visible deeper window moves it only to the new `-1` slot be
 
 | 文件 / File | 用途 / Purpose | SHA256 |
 |---|---|---|
-| [PierceView-v2.3.0-gpu-win-x64.exe](../../releases/download/v2.3.0/PierceView-v2.3.0-gpu-win-x64.exe) | **推荐：最多四层 GPU 透视 + CPU 自动回退 / Recommended: up to four GPU layers + automatic CPU fallback** | `7E0CA2CEC38FA5F0AC36D6E2B5AE8FC1F29679002EBF2D6720573682BEEECBF1` |
+| [PierceView-v2.4.0-gpu-win-x64.exe](../../releases/download/v2.4.0/PierceView-v2.4.0-gpu-win-x64.exe) | **推荐：最多四层 GPU 透视 + 现代设置与游戏避让 + CPU 自动回退 / Recommended: 4-layer GPU portal + modern UI & game guard + CPU fallback** | `4A007F960EEB8D478DA6001775F076695733BDA1343539ACE9277EDF63BE8E39` |
+| [PierceView-v2.4.0-gpu-win-x64.zip](../../releases/download/v2.4.0/PierceView-v2.4.0-gpu-win-x64.zip) | 便携压缩包（含 README 与 LICENSE）/ Portable ZIP package | `0B2CCE2C8323EF140FD09FCBAEE47C72E03BA7D4B832598B31E4AC10E085C486` |
 | [PierceView-v2.1.0-cpu-win-x64.zip](../../releases/download/v2.1.0/PierceView-v2.1.0-cpu-win-x64.zip) | 推荐 CPU 下载包 / Recommended CPU package | `CCD0E3124950C5F13F6A7167662D923F6A34549CE963A37AD6A69F3B0209A0CB` |
 | [PierceView-v2.1.0-cpu-win-x64.exe](../../releases/download/v2.1.0/PierceView-v2.1.0-cpu-win-x64.exe) | CPU 单文件程序 / CPU single-file app | `122FDD80EB3888E5FB703D8D309574E6A7908EF180E5A89C862F4DB79D84D7BC` |
 
@@ -71,18 +72,25 @@ The current build is not Authenticode-signed, so Windows may show “Unknown pub
 
 ## 快速开始 / Quick start
 
-1. 下载 GPU 单文件 EXE 并直接运行；如选择 CPU ZIP，请解压后运行其中的 `PierceView.exe`。Download and run the GPU single-file EXE directly; if you choose the CPU ZIP, extract it and run `PierceView.exe`.
-2. 应用不会打开主窗口；请在 Windows 通知区域寻找寸镜图标。No main window opens; find the PierceView icon in the Windows notification area.
-3. 按住 `F8` 开启透视，松开恢复。Hold `F8` to open the portal; release it to restore.
-4. 双击托盘图标打开设置；右键可启动/暂停、查看帮助或退出。Double-click the tray icon for settings; right-click to start/pause, open Help, or exit.
+**下载即用，无需安装 .NET 运行时，也无需管理员权限：**
 
-设置包含透视尺寸、边缘羽化与界面语言；2.3 运行路径固定使用圆角羽化矩形，历史形状设置仍会保存在 `%LOCALAPPDATA%\PierceView\settings.json`，供旧版本继续读取。Settings include portal size, edge feathering, and UI language. The 2.3 runtime uses a rounded feathered rectangle; historical shape settings remain in the local settings file for older releases.
+1. 前往 [GitHub Releases](../../releases/latest) 下载 `PierceView-v*-gpu-win-x64.exe`（绿色单文件，或下载 `.zip` 解压运行）。Download `PierceView-v*-gpu-win-x64.exe` (self-contained, no .NET install needed) from [GitHub Releases](../../releases/latest).
+2. 首次运行若出现 Windows SmartScreen「未知发布者」蓝色提示，先核对页面提供的 SHA256，确认无误后点击 **「更多信息」→「仍要运行」**。If Windows SmartScreen warns about an unsigned build, verify SHA256 first, then click **More info → Run anyway**.
+3. 首次启动会弹出简短的「欢迎使用寸镜」引导卡，之后将静默常驻在右下角系统托盘。A concise Welcome card appears on first launch; subsequent runs stay quietly in the system tray.
+4. 按住触发键（默认 `F8`，可在设置中改为鼠标侧键或单击开关模式）开启透视，松开恢复；透视时按 `Ctrl + (+ / -)` 可实时缩放框体。Hold the trigger key (default `F8`, customizable in Settings with Toggle mode) to peek; press `Ctrl + (+ / -)` while active to resize.
+5. 双击托盘图标或再次打开 EXE 可唤出极简现代设置界面；右键托盘可查看后端状态、立即恢复所有窗口、检查更新、问题反馈或退出。Double-click the tray icon or relaunch the EXE to open Settings; right-click for backend status, instant window recovery, updates, feedback, or exit.
+
+**游戏保护已默认开启：** 寸镜内置非侵入式游戏与反作弊智能避让（仅检测公开 D3D 全屏状态与进程名，绝不注入或读内存）。当检测到全屏游戏或活动反作弊服务时，默认自动恢复窗口并安全退出（可在设置中切换为「自动暂停」或「仅提醒」）。
+
+**Game safety enabled by default:** PierceView includes a non-invasive game & anti-cheat safety guard (public D3D fullscreen state and process names only—no injection or memory reads). It defaults to automatically restoring windows and exiting when active games or anti-cheat services launch (configurable to Auto-Pause or Notify-Only in Settings).
 
 ## 能做什么 / Features
 
 | 能力 / Capability | 2.3 GPU 版本行为 / Version 2.3 GPU Edition behavior |
 |---|---|
-| 系统托盘 / System tray | 普通启动无主窗口；提供启动/暂停、设置、帮助与退出。No persistent main window; Start/Pause, Settings, Help, and Exit live in the tray. |
+| 系统托盘 / System tray | 普通启动无主窗口；提供后端状态显示、启动/暂停、设置、检查更新、问题反馈、帮助与退出。No persistent main window; backend status, Start/Pause, Settings, Update check, Feedback, Help, and Exit live in the tray. |
+| 自定义热键与模式 / Custom hotkey & modes | 支持自定义触发键（含鼠标侧键 X1/X2）、按住或单击开关双模式，以及会话内 `Ctrl + / -` 实时调尺寸。Supports custom trigger keys (including mouse X1/X2), Hold or Toggle mode, and live `Ctrl + / -` resizing. |
+| 更新提醒与反馈 / Updates & feedback | 仅只读访问官方 GitHub Releases API 检查新版本（可关闭），不静默下载执行；问题反馈自动预填脱敏环境诊断信息。Read-only GitHub Releases update check (optional, no silent downloads) and sanitized one-click GitHub feedback. |
 | 四层遮挡重建 / Four-layer reconstruction | 圆角羽化矩形按真实边界同时显示宿主后方最多 `-1` 至 `-4`；超过 `-4` 不识别。The rounded feathered rectangle reconstructs at most layers `-1` through `-4` at their real bounds; deeper layers are ignored. |
 | 深层窗口提升 / Deep-window promotion | 点击可见深层窗口，只把它变为宿主后方的新 `-1`，宿主保持前台。Click a visible deeper window to make it the new `-1` behind the host while the host remains foreground. |
 | 输入同步 / Input synchronization | 点击、滚轮和拖放跟随新的真实 `-1`，不只改变视觉顺序。Click, wheel, and drag follow the new physical `-1`, not merely the visual order. |
@@ -106,9 +114,9 @@ Standard Win32, WinForms, WPF, browser, and ordinary Electron windows usually wo
 
 **Fully exit PierceView from the tray before starting any game, launcher, or anti-cheat service. This is not limited to online games.**
 
-寸镜以普通用户权限运行，不注入进程、不读取或写入其他进程内存、不模拟输入、不联网、不上传遥测、不安装驱动或全局低级键鼠钩子，也不设置 Windows 自启动。它会临时使用窗口 region、扩展样式、Z-order 和 DWM thumbnail，因此不能承诺与所有安全软件或保护机制零冲突。
+寸镜以普通用户权限运行，不注入进程、不读取或写入其他进程内存、不模拟输入、不上传遥测、不安装驱动或全局低级键鼠钩子，也不设置 Windows 自启动。仅在检查更新时对官方 GitHub Releases API 发起只读 HTTPS GET（可在设置中关闭），绝不静默下载或执行远程文件。它会临时使用窗口 region、扩展样式、Z-order、Windows Graphics Capture、D3D11、DirectComposition 和回退 DWM thumbnail，因此不能承诺与所有安全软件或保护机制零冲突。
 
-PierceView runs at standard-user privilege. It does not inject into processes, read or write other-process memory, synthesize input, connect to the network, upload telemetry, install drivers or global low-level mouse/keyboard hooks, or configure Windows startup. It temporarily uses window regions, extended styles, Z-order, and DWM thumbnails, so zero conflict with every security product cannot be guaranteed.
+PierceView runs at standard-user privilege. It does not inject into processes, read or write other-process memory, synthesize input, upload telemetry, install drivers or global low-level mouse/keyboard hooks, or configure Windows startup. Update checking is strictly limited to read-only HTTPS GET against the official GitHub Releases API (optional and never downloads/runs binaries). It temporarily uses window regions, extended styles, Z-order, Windows Graphics Capture, D3D11, DirectComposition, and fallback DWM thumbnails, so zero conflict with every security product cannot be guaranteed.
 
 详细边界见[兼容性说明](docs/COMPATIBILITY.md)与[安全模型](docs/SECURITY.md)。See [Compatibility](docs/COMPATIBILITY.md) and [Security model](docs/SECURITY.md) for the full boundaries.
 

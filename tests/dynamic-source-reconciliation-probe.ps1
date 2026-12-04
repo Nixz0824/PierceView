@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory = $true)]
     [Int64]$ChatGptWindow,
 
@@ -337,6 +337,7 @@ try {
         throw 'ChatGPT could not be made foreground.'
     }
 
+    Remove-Item -LiteralPath $portalOutput, $portalError -ErrorAction SilentlyContinue
     $portalProcess = Start-Process `
         -FilePath $portalPath `
         -ArgumentList @(
@@ -432,12 +433,14 @@ try {
             $purpleVisible = $true
         }
 
+        $minPortalWidth = [Math]::Max(800, [System.Windows.Forms.SystemInformation]::VirtualScreen.Width - 64)
+        $minPortalHeight = [Math]::Max(600, [System.Windows.Forms.SystemInformation]::VirtualScreen.Height - 64)
         $visiblePortalCountMaximum = [Math]::Max(
             $visiblePortalCountMaximum,
             [DynamicSourceProbeNative]::CountVisibleWindows(
                 [uint32]$portalProcess.Id,
-                2000,
-                1000))
+                $minPortalWidth,
+                $minPortalHeight))
     }
 
     Save-PortalScreenshot `

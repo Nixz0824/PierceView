@@ -6,3 +6,9 @@ updates:
       interval: monthly
     labels:
       - dependencies
+  - package-ecosystem: nuget
+    directory: /src/WindowPortal
+    schedule:
+      interval: monthly
+    labels:
+      - dependencies

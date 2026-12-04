@@ -1,8 +1,8 @@
-# 寸镜 / PierceView 2.3 架构说明
+# 寸镜 / PierceView 2.4 架构说明
 
-Architecture notes for the public **2.3.0 GPU Edition** multi-window portal and its automatic CPU fallback. This page describes the shipped renderer, not internal roadmaps.
+Architecture notes for the public **2.4.0 GPU Edition** multi-window portal, modern settings/onboarding UI, game safety guard, and automatic CPU fallback. This page describes the shipped renderer, not internal roadmaps.
 
-本页说明公开发布的 **2.3.0 GPU 版本**多窗口透视、真实输入层级同步及 CPU 自动回退，不包含内部产品路线。
+本页说明公开发布的 **2.4.0 GPU 版本**多窗口透视、真实输入层级同步、游戏自动避让及 CPU 自动回退，不包含内部产品路线。
 
 ## 总体结构 / Overview
 

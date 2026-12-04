@@ -3,13 +3,20 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="description" content="寸镜 PierceView 2.3 GPU 版本：按住 F8 同时查看最多四层后台窗口，点击可见深层窗口并同步滚动、点击与拖放；GPU 优先，CPU 自动回退。" />
+  <meta name="description" content="寸镜 PierceView 2.4 GPU 版本：按住 F8 同时查看最多四层后台窗口，点击可见深层窗口并同步滚动、点击与拖放；支持自定义热键、游戏安全避让与 CPU 自动回退。" />
   <meta name="theme-color" content="#1a1916" />
-  <title>寸镜 / PierceView</title>
-  <link rel="icon" href="assets/pierceview-logo.png" type="image/png" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <title>寸镜 / PierceView — 2.4 GPU 多层窗口透视工具</title>
+  <link rel="canonical" href="https://nixz0824.github.io/PierceView/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="寸镜 / PierceView — 按住 F8 看穿最多四层后台窗口" />
+  <meta property="og:description" content="轻量 Windows 系统托盘工具：GPU 四层遮挡重建、点击深层窗口提升为新 -1、真实滚动点击拖放、游戏避让与自动 CPU 回退。" />
+  <meta property="og:url" content="https://nixz0824.github.io/PierceView/" />
+  <meta property="og:image" content="https://nixz0824.github.io/PierceView/assets/og-cover.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="寸镜 / PierceView — 2.4 GPU Edition" />
+  <meta name="twitter:description" content="Hold F8 to reconstruct up to four background windows, promote visible deep layers, and interact natively." />
+  <meta name="twitter:image" content="https://nixz0824.github.io/PierceView/assets/og-cover.png" />
+  <link rel="icon" href="assets/pierceview-logo-64.png" type="image/png" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -19,12 +26,12 @@
   <div class="page-shell" id="pageShell">
     <header class="topbar" id="topbar">
       <a class="brand" href="#top">
-        <img src="assets/pierceview-logo.png" width="28" height="28" alt="" />
+        <img src="assets/pierceview-logo-64.png" width="28" height="28" alt="" decoding="async" />
         <span class="brand-cn">寸镜</span>
         <span class="brand-en">PierceView</span>
       </a>
       <div class="topbar-actions">
-        <button type="button" class="btn btn-share" id="btnShare" aria-label="分享">
+        <button type="button" class="btn btn-share" id="btnShare" aria-label="分享本页">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
             <path d="M12 4v11" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
@@ -32,7 +39,7 @@
           </svg>
           <span>分享</span>
         </button>
-        <a class="btn btn-gh" id="btnNavGithub" href="https://github.com/Nixz0824/PierceView" target="_blank" rel="noopener noreferrer">
+        <a class="btn btn-gh" id="btnNavGithub" href="https://github.com/Nixz0824/PierceView" target="_blank" rel="noopener noreferrer" aria-label="打开 GitHub 仓库">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.52 2.87 8.35 6.84 9.7.5.1.68-.22.68-.48 0-.24-.01-.87-.01-1.7-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.89 1.57 2.34 1.12 2.91.86.09-.67.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.32.1-2.75 0 0 .84-.28 2.75 1.05A9.3 9.3 0 0 1 12 7.5c.85 0 1.71.12 2.51.35 1.9-1.33 2.74-1.05 2.74-1.05.55 1.43.2 2.49.1 2.75.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9 0 1.38-.01 2.49-.01 2.83 0 .26.18.59.69.48A10.05 10.05 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/>
           </svg>
@@ -47,58 +54,83 @@
       <div class="reel-track">
         <div class="reel-pin">
           <div class="stage" id="stage" tabindex="0"
-            aria-label="按住 F8 开启矩形透视。框内可观察、选中文字、点击与滚动后方页面；图片可拖到投放区，松开 F8 投放。">
+            aria-label="按住 F8 开启多层矩形透视。框内可查看最多四层后台窗口、点击深层窗口提升为新 -1、滚动并拖放图片。">
 
-            <!-- -1：可滚动、可点击、可选中的参考页；仅图片可拖放 -->
+            <!-- 多层后台工作区：真实演示 2.3 遮挡重建与深层点击提升 -->
             <div class="layer back" id="layerBack">
-              <div class="webdoc" id="backShell">
-                <header class="webdoc-bar">
-                  <span class="webdoc-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-                  <span class="webdoc-url">notes.local / 参考页</span>
-                </header>
-                <div class="webdoc-scroll" id="backScroll">
-                  <article class="webdoc-article">
-                    <h2 class="sel">春日行程草案</h2>
-                    <p class="lead sel">这份页面用于演示：在透视框内可以阅读、选中文字、点击按钮，并滚动查看更长内容。</p>
-                    <p class="sel en">A calm reference page. Inside the portal you can read, select text, click, and scroll.</p>
-
-                    <div class="btn-row">
-                      <button type="button" class="web-btn" data-click="saved">收藏本页</button>
-                      <button type="button" class="web-btn ghost" data-click="copied">复制标题</button>
-                    </div>
-                    <p class="click-feedback" id="clickFeedback" hidden aria-live="polite"></p>
-
-                    <h3 class="sel">上午</h3>
-                    <p class="sel">09:30 公园散步，记录光线与配色。带上水杯和相机，避免中午人流高峰。</p>
-                    <p class="sel en">09:30 Walk in the park. Note light and color. Bring water and a camera.</p>
-
-                    <figure class="web-fig" data-drag-image tabindex="0" title="按住拖到前方投放区">
-                      <img src="assets/ref-note.svg" alt="可拖出的参考图" width="800" height="480" draggable="false" />
-                      <figcaption class="sel">参考图 · 仅此图可拖入当前应用</figcaption>
-                    </figure>
-
-                    <h3 class="sel">下午</h3>
-                    <p class="sel">14:00 咖啡馆整理笔记：列出三件今日必做事项，并导出一张配图备用。</p>
-                    <ul class="sel-list">
-                      <li class="sel">写一段产品说明（中英各两句）</li>
-                      <li class="sel">检查下载页链接是否可打开</li>
-                      <li class="sel">导出配图并命名为 cover.png</li>
+              <div class="desktop-stack" id="backStack">
+                <!-- -3：深层便签/状态 -->
+                <div class="bg-window bg-win-l3" data-layer-id="notes" data-rank="3">
+                  <header class="bg-win-bar">
+                    <span class="bg-rank-badge">-3</span>
+                    <span class="bg-win-title">release-checklist.md · 点击提升为 -1</span>
+                  </header>
+                  <div class="bg-win-body">
+                    <p class="bg-kicker">深层窗口示例 · Deep layer</p>
+                    <p>在透视框内点击露出区域，可将它直接换到宿主正后方的新 <strong>-1</strong>，宿主始终保持最前。</p>
+                    <ul class="bg-mini-list">
+                      <li>GPU 4-layer occlusion: PASS</li>
+                      <li>Self-test suite: 41/41 PASS</li>
+                      <li>SHA256 verified &amp; CPU fallback ready</li>
                     </ul>
+                  </div>
+                </div>
 
-                    <h3 class="sel">材料清单</h3>
-                    <p class="sel">笔记本、充电线、耳机、墨镜。若下雨则改为室内画廊路线。</p>
-                    <p class="sel en">Notebook, cable, headphones, sunglasses. If rain: indoor gallery route.</p>
+                <!-- -2：后台任务进度 -->
+                <div class="bg-window bg-win-l2" data-layer-id="build" data-rank="2">
+                  <header class="bg-win-bar">
+                    <span class="bg-rank-badge">-2</span>
+                    <span class="bg-win-title">AI / Terminal · 点击提升为 -1</span>
+                  </header>
+                  <div class="bg-win-body bg-terminal">
+                    <p><code>$ dotnet publish -c Release -r win-x64</code></p>
+                    <p class="term-ok">✓ WGC / D3D11 / DirectComposition ready</p>
+                    <p class="term-dim">Waiting for task… peek without Alt+Tab</p>
+                    <div class="term-bar"><span></span></div>
+                  </div>
+                </div>
 
-                    <blockquote class="sel">
-                      小提示：选中任意文字可以复制；向下滚动可看更多段落。图片按住拖到前方投放区，松开 F8 完成投放。
-                    </blockquote>
+                <!-- -1：主参考页（可滚动、点击、选中、拖放图片） -->
+                <div class="bg-window bg-win-l1 webdoc" id="backShell" data-layer-id="doc" data-rank="1">
+                  <header class="webdoc-bar">
+                    <span class="webdoc-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                    <span class="bg-rank-badge">-1</span>
+                    <span class="webdoc-url">notes.local / 参考页</span>
+                  </header>
+                  <div class="webdoc-scroll" id="backScroll">
+                    <article class="webdoc-article">
+                      <h2 class="sel">春日行程草案</h2>
+                      <p class="lead sel">框内可阅读、选中、点击、滚动；移到周边露出处点击 <strong>-2 / -3</strong> 可将深层窗口提升为新 <strong>-1</strong>。</p>
+                      <p class="sel en">Read, select, click, scroll, or click visible -2 / -3 layers behind to promote them to -1.</p>
 
-                    <h3 class="sel">晚间</h3>
-                    <p class="sel">19:30 简单复盘：今天最顺手的交互是哪一步？把感受写进备忘录即可。</p>
-                    <p class="sel">20:15 休息，不安排新任务。</p>
+                      <div class="btn-row">
+                        <button type="button" class="web-btn" data-click="saved">收藏本页</button>
+                        <button type="button" class="web-btn ghost" data-click="copied">复制标题</button>
+                      </div>
+                      <p class="click-feedback" id="clickFeedback" hidden aria-live="polite"></p>
 
-                    <div class="webdoc-end sel">— 页面结束 · End of page —</div>
-                  </article>
+                      <h3 class="sel">上午</h3>
+                      <p class="sel">09:30 公园散步，记录光线与配色。带上水杯和相机，避免中午人流高峰。</p>
+                      <p class="sel en">09:30 Walk in the park. Note light and color. Bring water and a camera.</p>
+
+                      <figure class="web-fig" data-drag-image tabindex="0" title="按住拖到前方投放区">
+                        <img src="assets/ref-note.svg" alt="可拖出的参考图" width="800" height="480" draggable="false" />
+                        <figcaption class="sel">参考图 · 按住拖入当前应用后松开 F8</figcaption>
+                      </figure>
+
+                      <h3 class="sel">下午</h3>
+                      <p class="sel">14:00 咖啡馆整理笔记：列出三件今日必做事项，并导出一张配图备用。</p>
+                      <ul class="sel-list">
+                        <li class="sel">写一段产品说明（中英各两句）</li>
+                        <li class="sel">检查下载页链接与 SHA256</li>
+                        <li class="sel">导出配图并命名为 cover.png</li>
+                      </ul>
+
+                      <h3 class="sel">晚间</h3>
+                      <p class="sel">19:30 简单复盘：点击深层窗口换位，比频繁 Alt+Tab 轻得多。</p>
+                      <div class="webdoc-end sel">— 页面结束 · End of page —</div>
+                    </article>
+                  </div>
                 </div>
               </div>
             </div>
@@ -107,11 +139,15 @@
             <div class="layer front" id="layerFront">
               <div class="front-center">
                 <p class="front-q">按住 F8，直接试一次</p>
-                <p class="front-q-en">Hold F8 and try it now</p>
-                <p class="front-tip">框内：观察 · 选中 · 点击 · 滚动 · 拖图片投放</p>
+                <p class="front-q-en">Hold F8 and try multi-layer peek</p>
+                <p class="front-tip">框内：多层查看 · 点击 -2/-3 提升 · 滚动 · 拖图片投放</p>
                 <div class="dropzone" id="dropzone">
                   <span class="dz-idle" id="dzIdle">图片投放区 · Image drop zone</span>
                   <div class="dz-body" id="dzBody" hidden></div>
+                </div>
+                <div class="mobile-cta-row">
+                  <button type="button" class="btn btn-try" id="btnTouchPeek">体验多层透视 · Try Peek</button>
+                  <a class="btn btn-dl-mobile" href="https://github.com/Nixz0824/PierceView/releases/latest" target="_blank" rel="noopener noreferrer" data-github>下载 2.4 GPU 版 →</a>
                 </div>
               </div>
             </div>
@@ -125,38 +161,38 @@
 
             <!-- 左右纯文字落在两侧中下部；与顶栏左右边缘对齐 -->
             <div class="stage-chrome">
-              <div class="side-text side-text-cn scene-a">
-                <p class="tag">2.3 GPU 版本 · 最多四层后台窗口</p>
-                <h1>按住 F8<br />看穿 · 操作 · 带回</h1>
-                <p class="desc">框内观察、选中、点击并滚动后方页面。需要时把<strong>图片</strong>拖到当前窗，<strong>松开 F8</strong> 投放。</p>
-                <p class="hint"><kbd>F8</kbd> / <kbd>空格</kbd> 按住开启 · GPU 优先 · CPU 自动回退</p>
-                <a class="text-link" href="https://github.com/Nixz0824/PierceView/releases/latest" target="_blank" rel="noopener noreferrer" id="btnDownload">下载 2.3 GPU 版本 →</a>
+              <div class="side-text side-text-cn scene-a" id="sideTextCn">
+                <p class="tag">2.4 GPU 版本 · 最多四层后台窗口</p>
+                <h1>按住 F8<br />看穿 · 换层 · 带回</h1>
+                <p class="desc">按真实边界同时重建后方最多四层窗口；点击可见深层窗口提升为新 <strong>-1</strong>，也可把<strong>图片</strong>拖回当前窗。</p>
+                <p class="hint"><kbd>F8</kbd> / <kbd>空格</kbd> 按住体验 · 支持自定义热键与开关模式</p>
+                <a class="text-link" href="https://github.com/Nixz0824/PierceView/releases/latest" target="_blank" rel="noopener noreferrer" id="btnDownload">下载 2.4 GPU 版本 →</a>
               </div>
 
-              <div class="side-text side-text-en scene-a">
-                <p class="tag">2.3 GPU Edition · Up to four layers</p>
-                <h1>Hold F8<br />See · Act · Bring back</h1>
-                <p class="desc">View, select, click, and scroll the page behind. Drag an <strong>image</strong> to the drop zone, then <strong>release F8</strong>.</p>
-                <p class="hint"><kbd>F8</kbd> / <kbd>Space</kbd> hold · GPU first · automatic CPU fallback</p>
-                <a class="text-link" href="https://github.com/Nixz0824/PierceView/releases/latest" target="_blank" rel="noopener noreferrer" data-github>Download 2.3 GPU Edition →</a>
+              <div class="side-text side-text-en scene-a" id="sideTextEn">
+                <p class="tag">2.4 GPU Edition · Up to four layers</p>
+                <p class="side-title" role="heading" aria-level="2">Hold F8<br />See · Promote · Bring back</p>
+                <p class="desc">Reconstructs up to four background layers at real bounds. Click a visible deeper layer to make it the new <strong>-1</strong>, or drag an <strong>image</strong> back.</p>
+                <p class="hint"><kbd>F8</kbd> / <kbd>Space</kbd> hold · Custom hotkey &amp; Toggle mode</p>
+                <a class="text-link" href="https://github.com/Nixz0824/PierceView/releases/latest" target="_blank" rel="noopener noreferrer" data-github>Download 2.4 GPU Edition →</a>
               </div>
 
               <div class="points-layer scene-b" id="pointsLayer" aria-hidden="true">
                 <div class="points">
                   <article class="point">
-                    <h2>真实指针</h2>
-                    <p class="cn">框内滚动、点击、选中，不是截图预览。</p>
-                    <p class="en">Real input inside the portal.</p>
+                    <h2>四层真实遮挡 &amp; 点击提升</h2>
+                    <p class="cn">同时看见后方 -1 至 -4，点击可见深层直接换到宿主正后方，宿主始终不掉前台。</p>
+                    <p class="en">4-layer GPU occlusion reconstruction with non-activating deep promotion.</p>
                   </article>
                   <article class="point accent">
-                    <h2>图片拖回当前窗</h2>
-                    <p class="cn">在框内按住图片拖出 → 移到投放区 → <strong>松开 F8</strong>。</p>
-                    <p class="en">Drag an image, then <strong>release F8</strong> to drop.</p>
+                    <h2>自定义热键 · 实时缩放 · 拖放带回</h2>
+                    <p class="cn">支持自定义快捷键、按住/开关双模式、Ctrl +/- 缩放与原生图片/文件拖放。</p>
+                    <p class="en">Custom hotkeys, Hold/Toggle modes, live resize, and native drag-and-drop.</p>
                   </article>
                   <article class="point">
-                    <h2>GPU 优先 · CPU 回退</h2>
-                    <p class="cn">最多四层、本地、不注入。GPU 不可用时自动回退；游戏前请退出。</p>
-                    <p class="en">Up to four layers. Local. CPU fallback. Exit before games.</p>
+                    <h2>GPU 优先 · CPU 回退 · 克制安全</h2>
+                    <p class="cn">WGC/D3D11/DirectComposition 零注入；自动 CPU 回退与只读更新提醒，游戏前请退出。</p>
+                    <p class="en">Local, no injection, automatic CPU fallback, read-only update alerts.</p>
                   </article>
                 </div>
               </div>
@@ -172,24 +208,27 @@
       <div class="end-inner">
         <div class="end-row">
           <form class="note-strip" id="noteForm">
-            <label class="sr-only" for="noteBody">留言</label>
+            <label class="sr-only" for="noteName">昵称</label>
             <input id="noteName" type="text" maxlength="20" placeholder="昵称" autocomplete="nickname" />
-            <input id="noteBody" type="text" maxlength="120" required placeholder="一句话留言…" />
-            <button type="submit" class="btn btn-send">发送</button>
+            <label class="sr-only" for="noteBody">本地留言</label>
+            <input id="noteBody" type="text" maxlength="120" required placeholder="写一句本机留言（仅保存在当前浏览器）…" />
+            <button type="submit" class="btn btn-send">记录</button>
           </form>
-          <div class="stats" id="stats" aria-label="计数">
+          <div class="stats" id="stats" aria-label="访问统计">
             <span><b class="tabular" data-stat="views">—</b> 浏览</span>
             <span><b class="tabular" data-stat="shares">—</b> 分享</span>
             <span><b class="tabular" data-stat="github">—</b> GitHub</span>
           </div>
         </div>
         <div class="end-meta">
-          <span>© 2026 Nixz0824 · PolyForm Noncommercial · Win10/11 x64</span>
+          <span>© 2026 Nixz0824 · PolyForm Noncommercial · Win10/11 x64（未签名发布，下载后请核对 Release SHA256）</span>
           <span id="statsStatus" class="muted"></span>
           <span class="end-links">
-            <a href="https://github.com/Nixz0824/PierceView" target="_blank" rel="noopener noreferrer" data-github>GitHub</a>
+            <a href="https://github.com/Nixz0824/PierceView/releases/tag/v2.1.0" target="_blank" rel="noopener noreferrer" data-github>2.1 CPU 版</a>
+            <a href="https://github.com/Nixz0824/PierceView/blob/main/docs/COMPATIBILITY.md" target="_blank" rel="noopener noreferrer">兼容性</a>
+            <a href="https://github.com/Nixz0824/PierceView/blob/main/docs/SECURITY.md" target="_blank" rel="noopener noreferrer">安全模型</a>
+            <a href="https://github.com/Nixz0824/PierceView/issues/new" target="_blank" rel="noopener noreferrer" data-github>问题反馈</a>
             <a href="https://github.com/Nixz0824/PierceView/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">许可</a>
-            <a href="https://github.com/Nixz0824/PierceView/blob/main/docs/SECURITY.md" target="_blank" rel="noopener noreferrer">安全</a>
           </span>
         </div>
         <ul class="note-rail" id="noteList" aria-live="polite"></ul>
@@ -197,7 +236,7 @@
     </footer>
   </main>
 
-  <div class="toast" id="toast" hidden role="status"></div>
+  <div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
   <script src="app.js" defer></script>
 </body>
 </html>

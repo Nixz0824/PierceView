@@ -1,14 +1,13 @@
 /**
- * PierceView landing v6
+ * PierceView landing v8 (2.3 GPU Edition)
  * - No auto-jump on load
- * - Discrete points fly-in after modest scroll
- * - F8 portal: view / select / click / scroll -1; image-only drag-drop
- * - Logo/card left edges share shell padding
+ * - Multilayer (-1 / -2 / -3) occlusion & click-to-promote interactive demo
+ * - Touch / mobile peek toggle + accessible keyboard handling
+ * - Reliable stats sync with timeout & local fallback
  */
 (() => {
   "use strict";
 
-  // Prevent browser restore / jump to footer
   try {
     if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   } catch {
@@ -17,6 +16,7 @@
 
   const COUNTER_NS = "pierceview-landing-v1";
   const COUNTER_BASE = "https://api.counterapi.dev/v1";
+  const COUNTER_TIMEOUT_MS = 4000;
   const KEYS = { views: "views", shares: "shares", github: "github" };
   const LS = {
     viewed: "pv_v6_viewed",
@@ -24,9 +24,7 @@
     notes: "pv_v6_notes",
   };
 
-  // Reel: while phase===demo, lock scroll near top; after points, allow full page
-  const DEMO_LOCK_MAX = 48; // px free scroll before auto-fly points
-  const POINTS_TRACK = 0.42; // fraction of reel height reserved after points for leaving to footer
+  const DEMO_LOCK_MAX = 48;
 
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
@@ -43,7 +41,7 @@
       setTimeout(() => {
         el.hidden = true;
       }, 220);
-    }, 1600);
+    }, 1800);
   }
 
   function formatCount(n) {
@@ -80,21 +78,25 @@
     if (el) el.textContent = t;
   }
 
+  async function fetchWithTimeout(url) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), COUNTER_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, { mode: "cors", signal: controller.signal });
+      if (!res.ok) throw new Error("http");
+      return await res.json();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function counterGet(key) {
-    const res = await fetch(`${COUNTER_BASE}/${COUNTER_NS}/${key}/`, {
-      mode: "cors",
-    });
-    if (!res.ok) throw new Error("get");
-    const d = await res.json();
+    const d = await fetchWithTimeout(`${COUNTER_BASE}/${COUNTER_NS}/${key}/`);
     return Number(d.count ?? d.value ?? 0);
   }
 
   async function counterUp(key) {
-    const res = await fetch(`${COUNTER_BASE}/${COUNTER_NS}/${key}/up`, {
-      mode: "cors",
-    });
-    if (!res.ok) throw new Error("up");
-    const d = await res.json();
+    const d = await fetchWithTimeout(`${COUNTER_BASE}/${COUNTER_NS}/${key}/up`);
     return Number(d.count ?? d.value ?? 0);
   }
 
@@ -121,23 +123,27 @@
       shares: c.shares ?? 0,
       github: c.github ?? 0,
     });
-    if (sessionStorage.getItem(LS.viewed) === "1") {
-      try {
-        const [views, shares, github] = await Promise.all([
-          counterGet(KEYS.views),
-          counterGet(KEYS.shares),
-          counterGet(KEYS.github),
-        ]);
-        writeCache({ views, shares, github });
-        paintStats({ views, shares, github });
-        setStatus("计数已同步");
-      } catch {
-        setStatus("本机累计");
-      }
-      return;
+    const alreadyViewed = sessionStorage.getItem(LS.viewed) === "1";
+    if (!alreadyViewed) {
+      sessionStorage.setItem(LS.viewed, "1");
     }
-    sessionStorage.setItem(LS.viewed, "1");
-    await bump(KEYS.views);
+    try {
+      const [views, shares, github] = await Promise.all([
+        alreadyViewed ? counterGet(KEYS.views) : counterUp(KEYS.views),
+        counterGet(KEYS.shares),
+        counterGet(KEYS.github),
+      ]);
+      writeCache({ views, shares, github });
+      paintStats({ views, shares, github });
+      setStatus("计数已同步");
+    } catch {
+      if (!alreadyViewed) {
+        const localViews = (Number(c.views) || 0) + 1;
+        writeCache({ views: localViews });
+        paintStats({ views: localViews });
+      }
+      setStatus("本机累计");
+    }
   }
 
   function initShareGithub() {
@@ -145,8 +151,8 @@
       try {
         if (navigator.share) {
           await navigator.share({
-            title: "寸镜 / PierceView",
-            text: "Hold F8 · See · Act · Bring back",
+            title: "寸镜 / PierceView 2.3 GPU 版本",
+            text: "按住 F8 看穿最多四层后台窗口 · Hold F8 to peek and interact",
             url: location.href,
           });
           await bump(KEYS.shares);
@@ -213,7 +219,7 @@
       localStorage.setItem(LS.notes, JSON.stringify(list.slice(0, 24)));
       e.target.reset();
       renderNotes();
-      toast("已留下（仅本机）");
+      toast("已记录（仅保存在当前浏览器）");
     });
   }
 
@@ -222,6 +228,7 @@
     const reel = $("#reel");
     const stage = $("#stage");
     const points = $("#pointsLayer");
+    const sideTexts = [$("#sideTextCn"), $("#sideTextEn")].filter(Boolean);
     if (!reel || !stage) return;
 
     /** @type {'demo' | 'points' | 'free'} */
@@ -229,22 +236,26 @@
     let animating = false;
     let wheelAcc = 0;
 
+    function pinScrollTop() {
+      return Math.round(window.innerHeight * 0.55);
+    }
+
     function setPhase(next) {
       if (phase === next) return;
       phase = next;
       const isPoints = next === "points" || next === "free";
       stage.classList.toggle("is-points", isPoints);
       if (points) points.setAttribute("aria-hidden", isPoints ? "false" : "true");
+      sideTexts.forEach((el) => {
+        el.inert = isPoints;
+      });
     }
 
     function flyToPoints() {
       if (phase !== "demo" || animating) return;
       animating = true;
       setPhase("points");
-      // settle scroll so user is mid-reel (not bottom)
-      const pinH = window.innerHeight;
-      const target = Math.round(pinH * 0.55);
-      window.scrollTo({ top: target, behavior: "auto" });
+      window.scrollTo({ top: pinScrollTop(), behavior: "auto" });
       setTimeout(() => {
         animating = false;
         phase = "points";
@@ -263,7 +274,6 @@
       }, 500);
     }
 
-    // Wheel: accumulate; small scroll → points fly in fully
     window.addEventListener(
       "wheel",
       (e) => {
@@ -271,12 +281,9 @@
           e.preventDefault();
           return;
         }
-
-        // When F8 portal open, let wheel go to portal content if over portal
         if (stage.classList.contains("is-open")) {
-          return; // portal handler may stopPropagation
+          return;
         }
-
         const y = window.scrollY || 0;
 
         if (phase === "demo") {
@@ -301,14 +308,12 @@
             backToDemo();
             return;
           }
-          // scrolling down: allow free scroll into footer
           if (e.deltaY > 0) {
             phase = "free";
           }
           return;
         }
 
-        // free: if user scrolls back into upper reel, return to points/demo
         if (phase === "free" && e.deltaY < 0 && y < pinScrollTop() + 40) {
           phase = "points";
           setPhase("points");
@@ -317,12 +322,6 @@
       { passive: false }
     );
 
-    function pinScrollTop() {
-      // approximate scroll position while points showing inside sticky pin
-      return Math.round(window.innerHeight * 0.55);
-    }
-
-    // Touch swipe down support
     let touchY = 0;
     window.addEventListener(
       "touchstart",
@@ -334,16 +333,22 @@
     window.addEventListener(
       "touchend",
       (e) => {
+        if (stage.classList.contains("is-open")) return;
         const y2 = e.changedTouches[0]?.clientY || 0;
         const dy = touchY - y2;
-        if (phase === "demo" && dy > 48) flyToPoints();
-        else if (phase === "points" && dy < -48 && window.scrollY < 20)
+        if (phase === "demo" && dy > 48) {
+          flyToPoints();
+        } else if (
+          (phase === "points" || phase === "free") &&
+          dy < -48 &&
+          window.scrollY <= pinScrollTop() + 48
+        ) {
           backToDemo();
+        }
       },
       { passive: true }
     );
 
-    // Keyboard page down
     window.addEventListener("keydown", (e) => {
       if (e.code === "PageDown" || e.code === "ArrowDown") {
         if (phase === "demo") {
@@ -363,7 +368,6 @@
       }
     });
 
-    // Guard against any residual scroll on load
     const hardTop = () => {
       window.scrollTo(0, 0);
       setPhase("demo");
@@ -376,12 +380,10 @@
     setTimeout(hardTop, 50);
     window.addEventListener("load", hardTop);
 
-    // If browser forces scroll mid-frame, pull back while still demo
     window.addEventListener(
       "scroll",
       () => {
         if (phase === "demo" && window.scrollY > DEMO_LOCK_MAX) {
-          // treat as intent to see points
           if (!animating) flyToPoints();
         }
       },
@@ -389,27 +391,51 @@
     );
   }
 
-  // ── Portal ──
+  // ── Multilayer Portal Demo ──
   function initPortal() {
     const stage = $("#stage");
-    const backShell = $("#backShell");
+    const backStack = $("#backStack");
     const portal = $("#portal");
     const portalScroll = $("#portalScroll");
     const ghost = $("#ghost");
     const dropzone = $("#dropzone");
     const dzIdle = $("#dzIdle");
     const dzBody = $("#dzBody");
-    if (!stage || !backShell || !portal || !portalScroll) return;
+    const touchPeekBtn = $("#btnTouchPeek");
+    if (!stage || !backStack || !portal || !portalScroll) return;
 
-    // Clone -1 page once
+    // Clone full multilayer desktop stack into portal view
     portalScroll.replaceChildren();
-    const mirror = backShell.cloneNode(true);
+    const mirror = backStack.cloneNode(true);
     mirror.removeAttribute("id");
     mirror.querySelectorAll("[id]").forEach((n) => n.removeAttribute("id"));
     portalScroll.appendChild(mirror);
 
-    // Wire click buttons on original + clone
-    function wireClicks(root) {
+    // Track logical Z-order front-to-back across both original and mirror
+    let layerOrder = ["doc", "build", "notes"];
+
+    function applyLayerOrder() {
+      [backStack, mirror].forEach((container) => {
+        layerOrder.forEach((id, idx) => {
+          const win = container.querySelector(`[data-layer-id="${id}"]`);
+          if (!win) return;
+          const rank = idx + 1;
+          win.setAttribute("data-rank", String(rank));
+          const badge = win.querySelector(".bg-rank-badge");
+          if (badge) badge.textContent = `-${rank}`;
+        });
+      });
+    }
+
+    function promoteLayer(layerId) {
+      const idx = layerOrder.indexOf(layerId);
+      if (idx <= 0) return;
+      layerOrder = [layerId, ...layerOrder.filter((x) => x !== layerId)];
+      applyLayerOrder();
+      toast("已将深层窗口提升为新 -1 · Promoted to -1");
+    }
+
+    function wireInteractions(root) {
       root.querySelectorAll("[data-click]").forEach((btn) => {
         btn.addEventListener("click", (e) => {
           e.preventDefault();
@@ -432,12 +458,25 @@
           toast(kind === "saved" ? "已点击：收藏" : "已点击：复制标题");
         });
       });
+
+      root.querySelectorAll(".bg-window").forEach((win) => {
+        win.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0) return;
+          const id = win.getAttribute("data-layer-id");
+          if (id && layerOrder[0] !== id) {
+            promoteLayer(id);
+          }
+        });
+      });
     }
-    wireClicks(backShell);
-    wireClicks(mirror);
+
+    applyLayerOrder();
+    wireInteractions(backStack);
+    wireInteractions(mirror);
 
     let open = false;
     let holdKey = false;
+    let touchLatched = false;
     let stageW = 1;
     let stageH = 1;
     let stageLeft = 0;
@@ -456,7 +495,6 @@
     let dragging = false;
     let overDrop = false;
 
-    // Sync scroll position: when scrolling inside portal mirror, keep original optional
     const portalDocScroll = mirror.querySelector(".webdoc-scroll");
 
     function measure() {
@@ -510,11 +548,10 @@
           ghost.style.top = ptrY + "px";
           hitDrop(ptrX, ptrY);
         }
-        if (open && holdKey && !isScrollingPortal) {
+        if (open && (holdKey || touchLatched) && !isScrollingPortal) {
           clamp(ptrX - stageLeft, ptrY - stageTop);
           paint();
-        } else if (open && holdKey) {
-          // still update mask while scrolling? keep last x,y
+        } else if (open && (holdKey || touchLatched)) {
           paint();
         }
       });
@@ -523,11 +560,10 @@
     let isScrollingPortal = false;
     let scrollTimer = 0;
 
-    // Wheel over portal → scroll the background document inside the frame.
     portal.addEventListener(
       "wheel",
       (e) => {
-        if (!open || !holdKey) return;
+        if (!open || (!holdKey && !touchLatched)) return;
         const sc = portalDocScroll;
         if (!sc) return;
         e.preventDefault();
@@ -551,6 +587,9 @@
       if (ptrX || ptrY) clamp(ptrX - stageLeft, ptrY - stageTop);
       else clamp(stageW * 0.5, stageH * 0.48);
       paint();
+      if (touchPeekBtn) {
+        touchPeekBtn.textContent = "关闭透视 · Close Peek";
+      }
     }
 
     function endDrag() {
@@ -592,14 +631,30 @@
       }
       open = false;
       holdKey = false;
+      touchLatched = false;
       stage.classList.remove("is-open");
       portal.hidden = true;
+      if (touchPeekBtn) {
+        touchPeekBtn.textContent = "体验多层透视 · Try Peek";
+      }
     }
 
     function stageInView() {
       const r = stage.getBoundingClientRect();
       return r.bottom > 100 && r.top < window.innerHeight - 50;
     }
+
+    touchPeekBtn?.addEventListener("click", () => {
+      if (open) {
+        closePortal();
+      } else {
+        touchLatched = true;
+        ptrX = stageLeft + stageW * 0.5;
+        ptrY = stageTop + stageH * 0.46;
+        openPortal();
+        toast("拖动查看后台多层，点击 -2/-3 可提升为 -1");
+      }
+    });
 
     window.addEventListener(
       "pointermove",
@@ -612,12 +667,24 @@
     );
 
     window.addEventListener("keydown", (e) => {
+      if (e.code === "Escape" && open) {
+        e.preventDefault();
+        closePortal();
+        return;
+      }
       if (e.code !== "F8" && e.code !== "Space") return;
       const tag = e.target?.tagName || "";
-      if (tag === "INPUT" || tag === "TEXTAREA" || e.target?.isContentEditable)
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        e.target?.isContentEditable ||
+        (e.code === "Space" && (tag === "BUTTON" || tag === "A"))
+      ) {
         return;
+      }
       if (!stageInView()) return;
-      if (stage.classList.contains("is-points")) return; // no portal during points phase
+      if (stage.classList.contains("is-points")) return;
       e.preventDefault();
       if (holdKey) return;
       holdKey = true;
@@ -637,13 +704,11 @@
       if (open || holdKey) closePortal();
     });
 
-    // Image-only drag from portal
     portalScroll.addEventListener(
       "pointerdown",
       (e) => {
-        if (!open || !holdKey || e.button !== 0) return;
+        if (!open || (!holdKey && !touchLatched) || e.button !== 0) return;
 
-        // allow text selection / buttons / scroll without starting image drag
         const fig = e.target.closest("[data-drag-image], .web-fig");
         if (!fig) return;
 
@@ -663,7 +728,7 @@
     );
 
     function beginDrag(p, e) {
-      if (!holdKey || !open) return;
+      if ((!holdKey && !touchLatched) || !open) return;
       payload = p;
       dragging = true;
       document.body.style.userSelect = "none";
@@ -697,11 +762,9 @@
       },
       { passive: true }
     );
-
   }
 
   function boot() {
-    // Force top before anything else
     window.scrollTo(0, 0);
     initShareGithub();
     initNotes();

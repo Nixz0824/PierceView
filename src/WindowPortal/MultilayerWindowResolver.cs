@@ -15,6 +15,18 @@ internal readonly record struct MultilayerWindowSource(
 internal static class MultilayerWindowResolver
 {
     internal const int MaximumLayerCount = 4;
+    private const int MaximumZOrderTraversalSteps = 16_384;
+    private static readonly HashSet<string> ProtectedShellWindowClasses =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Progman",
+            "WorkerW",
+            "Shell_TrayWnd",
+            "Shell_SecondaryTrayWnd",
+            "Windows.UI.Core.CoreWindow",
+            "MultitaskingViewFrame",
+            "TaskListThumbnailWnd",
+        };
 
     internal static IReadOnlyList<MultilayerWindowSource> Resolve(
         nint protectedWindow,
@@ -41,11 +53,14 @@ internal static class MultilayerWindowResolver
         }
 
         var candidates = new List<WindowCandidate>();
+        var inspected = 0;
         for (var window = NativeMethods.GetWindow(
                  frontWindow,
                  NativeMethods.GwHwndNext);
-             window != nint.Zero && candidates.Count < MaximumLayerCount;
-             window = NativeMethods.GetWindow(window, NativeMethods.GwHwndNext))
+             window != nint.Zero &&
+             candidates.Count < MaximumLayerCount &&
+             inspected < MaximumZOrderTraversalSteps;
+             window = NativeMethods.GetWindow(window, NativeMethods.GwHwndNext), inspected++)
         {
             if (excludedWindows?.Contains(window) == true)
             {
@@ -189,6 +204,11 @@ internal static class MultilayerWindowResolver
             return false;
         }
 
+        if (IsProtectedShellWindow(window))
+        {
+            return false;
+        }
+
         var cloakResult = NativeMethods.DwmGetWindowAttribute(
             window,
             NativeMethods.DwmwaCloaked,
@@ -211,7 +231,12 @@ internal static class MultilayerWindowResolver
         }
 
         NativeMethods.GetWindowThreadProcessId(window, out var processId);
-        if (processId == Environment.ProcessId)
+        if (processId == 0 || processId == Environment.ProcessId)
+        {
+            return false;
+        }
+
+        if (IsProtectedShellWindow(window))
         {
             return false;
         }
@@ -268,6 +293,18 @@ internal static class MultilayerWindowResolver
         return NativeMethods.GetWindowRect(window, out bounds) &&
                bounds.Width > 1 &&
                bounds.Height > 1;
+    }
+
+    internal static bool IsProtectedShellWindow(nint window)
+    {
+        if (window == NativeMethods.GetDesktopWindow() ||
+            window == NativeMethods.GetShellWindow())
+        {
+            return true;
+        }
+
+        var className = NativeMethods.GetWindowClassName(window);
+        return ProtectedShellWindowClasses.Contains(className);
     }
 
     internal readonly record struct WindowCandidate(

@@ -9,8 +9,58 @@ internal static class GraphicsCaptureInterop
         new("79C3F95B-31F7-4EC2-A464-632EF5D30760");
     private static readonly Guid GraphicsCaptureItemInteropId =
         new("3628E81B-3CAC-4C60-B7F4-23CE0E0C3356");
+    private static readonly Guid GraphicsCaptureSession3Id =
+        new("F2CDD966-22AE-5EA1-9596-3A289344C3BE");
     private const string GraphicsCaptureItemRuntimeClass =
         "Windows.Graphics.Capture.GraphicsCaptureItem";
+
+    internal static void TryDisableCaptureBorder(GraphicsCaptureSession session)
+    {
+        nint abiPointer = nint.Zero;
+        nint session3Pointer = nint.Zero;
+        try
+        {
+            abiPointer = WinRT.MarshalInterface<GraphicsCaptureSession>.FromManaged(session);
+            if (abiPointer == nint.Zero)
+            {
+                return;
+            }
+
+            var iid = GraphicsCaptureSession3Id;
+            var hr = Marshal.QueryInterface(abiPointer, ref iid, out session3Pointer);
+            if (hr < 0 || session3Pointer == nint.Zero)
+            {
+                return;
+            }
+
+            // IInspectable has 6 slots (IUnknown:3 + IInspectable:3);
+            // IGraphicsCaptureSession3 slots: [6] get_IsBorderRequired, [7] put_IsBorderRequired.
+            var vtable = Marshal.ReadIntPtr(session3Pointer);
+            var putIsBorderRequiredPtr = Marshal.ReadIntPtr(vtable, 7 * nint.Size);
+            var putIsBorderRequired = Marshal.GetDelegateForFunctionPointer<PutBorderRequiredDelegate>(
+                putIsBorderRequiredPtr);
+            _ = putIsBorderRequired(session3Pointer, 0);
+        }
+        catch
+        {
+            // Older Windows 10 builds or restricted environments simply keep the default border.
+        }
+        finally
+        {
+            if (session3Pointer != nint.Zero)
+            {
+                _ = Marshal.Release(session3Pointer);
+            }
+
+            if (abiPointer != nint.Zero)
+            {
+                WinRT.MarshalInterface<GraphicsCaptureSession>.DisposeAbi(abiPointer);
+            }
+        }
+    }
+
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    private delegate int PutBorderRequiredDelegate(nint thisPtr, byte value);
 
     internal static GraphicsCaptureItem CreateForWindow(nint window)
     {
