@@ -8,13 +8,16 @@ Architecture notes for the public **2.4.0 GPU Edition** multi-window portal, mod
 
 ```text
 托盘 UI 线程 / Tray UI thread
-  ├─ NotifyIcon：启动/暂停、设置、帮助、退出
-  ├─ SettingsForm：尺寸、羽化、语言 / size, feather, language
-  └─ PortalRuntime：F8 会话 / F8 session
+  ├─ NotifyIcon：后端状态、启动/暂停、恢复窗口、设置、更新、反馈、帮助、退出
+  ├─ SettingsForm & WelcomeOnboardingForm：现代无边框 UI、中/EN 实时切换、热键与避让配置
+  ├─ UpdateChecker & FeedbackHelper：只读 GitHub Releases 检查与脱敏 Issue 反馈
+  ├─ GameSafetyGuard：非侵入式全屏 D3D / 反作弊进程避让守卫
+  └─ PortalRuntime：透视会话 / Portal session
+       ├─ SessionRecoveryLedger：本地崩溃自愈账本 (active-session.json)
        ├─ WindowRegionController：鼠标中心真实交互孔 / native input aperture
        ├─ MultilayerWindowResolver：宿主后方最多 -1…-4 / at most four sources
        └─ AdaptivePortalOverlay
-            ├─ GPU：WGC × 1…4 → D3D11 纹理 → HLSL 遮挡/羽化 → DirectComposition
+            ├─ GPU：WGC × 1…4 → D3D11 纹理 → HLSL 遮挡/羽化 → 紧凑 DirectComposition 表面
             └─ CPU 回退：单张 DWM → PrintWindow/BitBlt → UpdateLayeredWindow
 ```
 
@@ -30,7 +33,7 @@ Normal launch creates a single-instance mutex and `PierceViewApplicationContext`
 2. `MultilayerWindowResolver` 从宿主后方真实 Z-order 中选择与矩形透视框相交的最多四个普通顶层窗口；超过 `-4` 的候选明确忽略。The resolver selects at most four ordinary top-level windows intersecting the rectangular portal behind the host; candidates deeper than `-4` are deliberately ignored.
 3. 每个来源建立独立 WGC 会话和 D3D11 常驻纹理。新帧只更新对应纹理；鼠标移动直接用最新纹理重新计算采样，不等待来源产生新画面。Each source receives an independent WGC session and persistent D3D11 texture. A new frame updates only its source texture, while pointer motion recrops the latest textures without waiting for another captured frame.
 4. HLSL 根据每个窗口的真实屏幕边界和来源顺序重建遮挡：浅层覆盖处显示浅层，未覆盖处继续查找更深层。普通顶层来源边界内按不透明表面处理，避免 WGC 暂态 alpha 泄漏宿主画面。HLSL reconstructs occlusion from real screen bounds and source order. Shallower sources win where they cover, and uncovered pixels continue to deeper sources. Ordinary top-level windows are treated as opaque within their bounds to prevent transient WGC alpha from leaking the host.
-5. 所有来源最终共用一张覆盖虚拟屏幕的 DirectComposition 显示 HWND 与双缓冲交换链。一次 F8 会话只定位一次显示层；每轮清空、绘制圆角羽化矩形并整帧提交一次，同时把 DirectComposition 内容裁剪到实际透视框。All sources share one virtual-screen DirectComposition display HWND and double-buffered swap chain. It is placed once per F8 session; each update clears, draws the rounded feathered rectangle, and presents once, with an additional DirectComposition clip at the portal bounds.
+5. 所有来源最终共用一张透明的 DirectComposition 显示 HWND 与紧贴透视框尺寸的紧凑双缓冲交换链（通过 `IDCompositionVisual::SetOffsetX/Y` 在屏幕中移动，较整屏交换链大幅降低显存与像素填充开销）。一次会话只定位一次显示层；每轮仅清空并绘制透视框内的圆角羽化矩形（HLSL 内置 Early-Out 快速裁剪）并整帧提交一次；当出现 DXGI 设备丢失时自动重建或无缝切换 CPU 回退。All sources share one transparent DirectComposition display HWND with a compact portal-sized double-buffered swap chain positioned via `IDCompositionVisual::SetOffsetX/Y`, drastically cutting VRAM and fill cost versus a virtual-screen swap chain. Each update clears and renders only the rounded feathered portal (with HLSL early-out) and presents once, with automatic DXGI device-lost recovery or CPU fallback.
 6. 单路抓帧异常或一次动态补位竞态不会立即拆毁视觉层。程序保留最后一张完整有效合成并在后续循环重试，减少宿主内容或中间态闪现。A single capture error or one reconciliation race does not tear down the display. PierceView keeps the last complete composition and retries later, reducing host-content and intermediate-state flashes.
 7. GPU 初始化或完整会话无法继续时，`AdaptivePortalOverlay` 回退到 2.1.0 单层 CPU 终版：固定显示层、屏外单张 DWM thumbnail、`PrintWindow/BitBlt`、CPU 预乘 alpha 和 `UpdateLayeredWindow`。If GPU initialization or the full session cannot continue, the adaptive overlay falls back to the final 2.1.0 single-layer CPU renderer: fixed display surface, one off-screen DWM thumbnail, `PrintWindow/BitBlt`, CPU premultiplied alpha, and `UpdateLayeredWindow`.
 8. 松开 F8、暂停、设置重启运行时或正常退出时，先隐藏透视，再恢复宿主 region、来源扩展样式、宿主置顶状态和显示层拥有关系。Release, pause, settings restart, or normal exit hides the portal before restoring the host region, source styles, host topmost state, and display ownership.
@@ -73,9 +76,9 @@ Normal updates, first display, and a 16 ms heartbeat verify that the display sur
 - 守卫后台工作：短间隔复查前台、来源物理顺序和显示层顺序。Guard work: short-interval checks of foreground, physical source order, and display order.
 - DWM STA 线程：CPU 回退预览窗口与 DWM thumbnail。DWM STA thread: CPU-fallback preview and DWM thumbnail.
 
-正常松键、暂停、设置重启、托盘退出和普通进程退出共享同一恢复路径。强制结束进程无法保证托管清理，因此不要在 F8 按住时用任务管理器强制结束。
+正常松键、暂停、设置重启、托盘退出、游戏避让触发、系统关机/注销及托管未处理异常均共享同一恢复路径。同时，会话开启期间会写入本地崩溃自愈账本（`%LOCALAPPDATA%\PierceView\active-session.json`），正常恢复时立即删除；若进程被任务管理器强制结束，下次启动寸镜时会自动校验 PID 并清理残留的窗口 region、置顶状态与 `WS_EX_NOACTIVATE` 样式（但仍不建议在透视开启时强杀进程）。
 
-Release, pause, settings restart, tray exit, and normal process exit share one recovery path. Killing the process from Task Manager while F8 is held cannot guarantee managed cleanup.
+Release, pause, settings restart, tray exit, game-guard triggers, Windows session shutdown, and unhandled managed exceptions all share one recovery path. Active sessions also record a local recovery ledger (`%LOCALAPPDATA%\PierceView\active-session.json`, deleted on clean restore); if the process is force-killed from Task Manager, the next launch validates PIDs and automatically restores orphaned window regions, topmost flags, and `WS_EX_NOACTIVATE` styles (though force-killing during an active portal is still discouraged).
 
 ## 验证入口与边界 / Verification and boundaries
 

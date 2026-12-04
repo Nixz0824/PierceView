@@ -1,5 +1,5 @@
 /**
- * PierceView landing v8 (2.3 GPU Edition)
+ * PierceView landing v8 (2.4 GPU Edition)
  * - No auto-jump on load
  * - Multilayer (-1 / -2 / -3) occlusion & click-to-promote interactive demo
  * - Touch / mobile peek toggle + accessible keyboard handling
@@ -151,7 +151,7 @@
       try {
         if (navigator.share) {
           await navigator.share({
-            title: "寸镜 / PierceView 2.3 GPU 版本",
+            title: "寸镜 / PierceView 2.4 GPU 版本",
             text: "按住 F8 看穿最多四层后台窗口 · Hold F8 to peek and interact",
             url: location.href,
           });

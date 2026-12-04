@@ -11,7 +11,7 @@ Compatibility notes for **PierceView 2.4 GPU Edition**. English follows each Chi
 - 常规 Electron 桌面应用。
 - 未最小化、未被系统 cloaked、与寸镜权限等级相同的顶层窗口。
 
-PierceView 2.3 uses WGC for at most four background top-level windows and reconstructs their occlusion with D3D11/DirectComposition. If that path is unavailable or fails, it falls back to the single-layer 2.1.0 DWM/CPU renderer. Native interaction still relies on a Win32 window region. These ordinary windows usually work best:
+PierceView 2.4 uses WGC for at most four background top-level windows and reconstructs their occlusion with D3D11/DirectComposition. If that path is unavailable or fails, it falls back to the single-layer 2.1.0 DWM/CPU renderer. Native interaction still relies on a Win32 window region. These ordinary windows usually work best:
 
 - Traditional Win32, WinForms, and WPF applications.
 - Ordinary Chromium, Edge, and Chrome pages.
@@ -22,7 +22,7 @@ PierceView 2.3 uses WGC for at most four background top-level windows and recons
 
 “Usually supported” is not a blanket guarantee. Login pages, video pages, GPU canvases, and ordinary text pages inside the same app may use different rendering paths.
 
-## 2.3 层级规则 / Layer rules
+## 2.4 层级规则 / Layer rules
 
 每次按下 F8 时，寸镜按宿主后方的真实 Z-order 最多识别 `-1` 至 `-4`，并在圆角羽化矩形中按真实屏幕边界重建遮挡：
 
@@ -59,11 +59,11 @@ A “no-redirection window” describes an implementation technique, not a perma
 
 ## 游戏说明 / Games
 
-风险不只涉及网游。单机游戏也可能带 EAC/BattlEye 等反作弊，游戏启动器和客户端本身也可能使用受保护或特殊 GPU 界面。寸镜 2.3 不尝试判断游戏是否安全，也不绕过任何保护。
+风险不只涉及网游。单机游戏也可能带 EAC/BattlEye 等反作弊，游戏启动器和客户端本身也可能使用受保护或特殊 GPU 界面。寸镜 2.4 内置非侵入式 `GameSafetyGuard`（仅读取公开全屏 D3D 状态与进程名，绝不注入、不读内存、不尝试绕过任何保护），默认在检测到活动游戏或反作弊环境时自动恢复窗口并安全退出（可在设置中切换为自动暂停或仅提醒）。
 
-统一规则：启动游戏、游戏启动器或反作弊服务前，从托盘完全退出寸镜，而不是只暂停或松开 F8。
+统一规则：即便已开启内置游戏避让，仍建议在启动游戏、游戏启动器或反作弊服务前，从托盘完全退出寸镜，而不是只暂停或松开热键。
 
-The risk is not limited to online games. Single-player titles may also ship anti-cheat, and launchers can use protected or unusual GPU surfaces. PierceView neither decides whether a game is safe nor bypasses protection. Fully exit PierceView from the tray before starting any game, launcher, or anti-cheat service; pausing or releasing F8 is not enough.
+The risk is not limited to online games. Single-player titles may also ship anti-cheat, and launchers can use protected or unusual GPU surfaces. PierceView 2.4 includes a non-invasive `GameSafetyGuard` (checking only public D3D fullscreen state and process names—never injecting, reading memory, or bypassing protection) that defaults to auto-exiting on active games or anti-cheat sessions (configurable to Auto-Pause or Notify-Only). Even with this guard enabled, fully exit PierceView from the tray before starting any game, launcher, or anti-cheat service; pausing or releasing the hotkey is not enough.
 
 跨应用拖放同样属于兼容能力：源应用必须允许开始 OLE/HTML5 拖放，目标应用必须接受相应数据格式，且两边权限等级应一致。某些浏览器图片、受保护内容或管理员窗口不会允许拖出或拖入，这不代表透视本身失效。
 
@@ -73,9 +73,9 @@ Cross-app drag-and-drop is also compatibility-dependent: the source must start O
 
 - 透视框为纯色、黑色，但点击有效：物理 region 已成功，视觉来源不可复制。Solid or black portal with working clicks: the physical region succeeded, but the visual source cannot be copied.
 - 抖音桌面版只有点击、没有画面：2.3 开发测试中其顶层窗口未设置 `WDA_EXCLUDEFROMCAPTURE`，但 WGC 仅返回透明空帧；内部 `Intermediate D3D Window` 又拒绝独立 HWND 捕获。这属于应用渲染路径不兼容，不是刷新率或寸镜性能不足。Douyin Desktop accepts clicks but has no visual: its top-level WGC capture returned a transparent frame while its independent D3D child surface rejected standalone HWND capture. This is a rendering-path limitation, not a refresh-rate or performance issue.
-- 只显示最多四层：符合 2.3 产品上限，超过 `-4` 不识别。Only four layers appear: this is the intentional 2.3 limit; anything beyond `-4` is ignored.
+- 只显示最多四层：符合 2.4 产品上限，超过 `-4` 不识别。Only four layers appear: this is the intentional 2.4 limit; anything beyond `-4` is ignored.
 - 透视框不出现：宿主可能是 Shell/安全窗口、权限不匹配，或无法修改 region。No portal: the host may be a Shell/security surface, have a different privilege level, or reject region changes.
-- 点击后来源整体闪到桌面最前方：来源可能主动争夺前台；2.3 使用临时置顶屏障阻止普通来源覆盖宿主。若特定置顶应用仍可闪现，请记录应用名称、版本及其是否启用“窗口置顶”并反馈。A source flashes to the desktop foreground after a click: the source may be actively taking foreground. Report the app/version and whether its always-on-top option is enabled.
+- 点击后来源整体闪到桌面最前方：来源可能主动争夺前台；2.4 使用临时置顶屏障阻止普通来源覆盖宿主。若特定置顶应用仍可闪现，请记录应用名称、版本及其是否启用“窗口置顶”并反馈。A source flashes to the desktop foreground after a click: the source may be actively taking foreground. Report the app/version and whether its always-on-top option is enabled.
 - 来源最小化后画面停止：Windows 可能不再提供稳定实时表面。A minimized source stops updating: Windows may no longer provide a stable real-time capture surface.
 
 遇到问题时，先在记事本、文件资源管理器或普通浏览器页面之间验证；若基础窗口正常而特定应用失败，应按该应用不兼容处理，不要尝试关闭其安全机制。

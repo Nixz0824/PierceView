@@ -52,9 +52,9 @@ This does not guarantee zero conflict with every security product. PierceView te
 
 ## 游戏与反作弊 / Games and anti-cheat
 
-寸镜 2.3 不使用低级鼠标钩子；深层选择依赖真实鼠标状态、Win32 命中测试与受限 Z-order 调整。窗口覆盖、WGC/DWM 捕获和 Z-order 操作仍可能与某些游戏或反作弊策略冲突。无法通过普通功能测试证明“绝不触发封禁”，也不应使用真实游戏账号做破坏性验证。
+寸镜 2.4 不使用低级鼠标钩子；深层选择依赖真实鼠标状态、Win32 命中测试与受限 Z-order 调整。窗口覆盖、WGC/DWM 捕获和 Z-order 操作仍可能与某些游戏或反作弊策略冲突。无法通过普通功能测试证明“绝不触发封禁”，也不应使用真实游戏账号做破坏性验证。
 
-PierceView 2.3 does not install low-level mouse hooks. Deep-window selection uses real button state, Win32 hit-testing, and constrained Z-order changes. Window overlays, WGC/DWM capture, and Z-order operations may still conflict with some game or anti-cheat policies; ordinary testing cannot prove zero ban risk.
+PierceView 2.4 does not install low-level mouse hooks. Deep-window selection uses real button state, Win32 hit-testing, and constrained Z-order changes. Window overlays, WGC/DWM capture, and Z-order operations may still conflict with some game or anti-cheat policies; ordinary testing cannot prove zero ban risk.
 
 安全使用规则：在启动任何游戏、游戏启动器或反作弊服务前完全退出寸镜。此规则同时适用于网游和带反作弊的单机游戏。
 

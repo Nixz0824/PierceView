@@ -1,11 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-labelledby="title desc">
-  <title id="title">寸镜 PierceView 2.3.0 GPU 版本功能提升</title>
-  <desc id="desc">Bilingual comparison showing four-layer occlusion reconstruction, constrained deep-window promotion, synchronized native input, and dynamic source backfill.</desc>
+  <title id="title">寸镜 PierceView 2.4.0 GPU 引擎架构与核心能力</title>
+  <desc id="desc">Bilingual diagram showing four-layer occlusion reconstruction, deep-window promotion, synchronized native input, dynamic backfill, and v2.4 compact GPU pipeline.</desc>
 
   <rect width="1200" height="560" rx="28" fill="#111111"/>
   <rect x="1" y="1" width="1198" height="558" rx="27" fill="none" stroke="#F4F1E8" stroke-width="2"/>
-  <text x="48" y="61" fill="#FFFDF7" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="30" font-weight="800">2.3.0 GPU 版本 / GPU EDITION</text>
-  <text x="48" y="99" fill="#D8D4CA" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="19">从单层透视到最多四层真实遮挡重建 / From one layer to four-layer occlusion reconstruction</text>
+  <text x="48" y="61" fill="#FFFDF7" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="30" font-weight="800">2.4.0 GPU 引擎 / GPU ENGINE</text>
+  <text x="48" y="99" fill="#D8D4CA" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="19">最多四层真实遮挡重建 · 紧凑 GPU 管线 · 游戏安全避让 / 4-layer occlusion · Compact GPU · Game guard</text>
   <rect x="970" y="39" width="182" height="58" rx="29" fill="#FFFDF7"/>
   <text x="1061" y="75" fill="#111111" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="17" font-weight="800" text-anchor="middle">-1 · -2 · -3 · -4</text>
 
@@ -62,5 +62,5 @@
     </g>
   </g>
 
-  <text x="600" y="531" fill="#D8D4CA" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="16" font-weight="650" text-anchor="middle">超过 -4 不识别 · 文件资源管理器稳定性修复 · 受保护或特殊 GPU 表面仍受系统边界限制 / Beyond -4 ignored · File Explorer stability fix · Protected GPU surfaces remain limited</text>
+  <text x="600" y="531" fill="#D8D4CA" font-family="Segoe UI, Microsoft YaHei, sans-serif" font-size="14.5" font-weight="650" text-anchor="middle">超过 -4 不识别 · 紧凑 GPU 管线 · 游戏安全避让 · CPU 自动回退  /  Beyond -4 ignored · Compact GPU · Game guard · CPU fallback</text>
 </svg>
