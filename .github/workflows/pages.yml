@@ -31,7 +31,7 @@ jobs:
           cp landing/index.html landing/styles.css landing/app.js _site/
           cp landing/assets/pierceview-logo-64.png landing/assets/og-cover.png landing/assets/ref-note.svg _site/assets/
       - name: Setup Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
       - name: Upload landing artifact
         uses: actions/upload-pages-artifact@v3
         with:
